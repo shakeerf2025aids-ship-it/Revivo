@@ -45,6 +45,73 @@ $EndElements
         self.assertEqual(set(cells[0]), {0, 1, 2, 3})
 
 
+    def test_rejects_binary_msh2_format(self):
+        content = """$MeshFormat
+2.2 1 8
+$EndMeshFormat
+$Nodes
+0
+$EndNodes
+$Elements
+0
+$EndElements
+"""
+        with self.assertRaisesRegex(ValueError, "ASCII"):
+            self._parse(content)
+
+    def test_rejects_invalid_msh2_data_size(self):
+        content = """$MeshFormat
+2.2 0 4
+$EndMeshFormat
+$Nodes
+0
+$EndNodes
+$Elements
+0
+$EndElements
+"""
+        with self.assertRaisesRegex(ValueError, "8-byte"):
+            self._parse(content)
+
+    def test_rejects_duplicate_element_ids(self):
+        content = """$MeshFormat
+2.2 0 8
+$EndMeshFormat
+$Nodes
+4
+1 0 0 0
+2 1 0 0
+3 0 1 0
+4 0 0 1
+$EndNodes
+$Elements
+2
+7 4 0 1 2 3 4
+7 4 0 1 3 2 4
+$EndElements
+"""
+        with self.assertRaisesRegex(ValueError, "unique"):
+            self._parse(content)
+
+    def test_rejects_element_tag_count_overrun(self):
+        content = """$MeshFormat
+2.2 0 8
+$EndMeshFormat
+$Nodes
+4
+1 0 0 0
+2 1 0 0
+3 0 1 0
+4 0 0 1
+$EndNodes
+$Elements
+1
+1 4 2 99 1 2 3 4
+$EndElements
+"""
+        with self.assertRaisesRegex(ValueError, "tag count"):
+            self._parse(content)
+
     def test_unavailable_gmsh_returns_explicit_not_available_response(self):
         capability = Mock(available=False, error="Gmsh missing", version=None)
         with patch("app.services.fea_tetrahedral_service.probe_gmsh", return_value=capability):
