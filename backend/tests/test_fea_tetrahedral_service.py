@@ -9,7 +9,13 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.services.fea_tetrahedral_service import _read_msh2_tetrahedra, _scaled_jacobians
+from app.core.config import Settings
+from app.services.fea_tetrahedral_service import (
+    _read_msh2_tetrahedra,
+    _scaled_jacobians,
+    generate_tetrahedral_mesh,
+)
+from unittest.mock import patch, Mock
 
 
 class TetrahedralMeshParserTests(unittest.TestCase):
@@ -37,6 +43,17 @@ $EndElements
         self.assertEqual(points.shape, (4, 3))
         self.assertEqual(cells.shape, (1, 4))
         self.assertEqual(set(cells[0]), {0, 1, 2, 3})
+
+
+    def test_unavailable_gmsh_returns_explicit_not_available_response(self):
+        capability = Mock(available=False, error="Gmsh missing", version=None)
+        with patch("app.services.fea_tetrahedral_service.probe_gmsh", return_value=capability):
+            result = generate_tetrahedral_mesh("a" * 32, Settings())
+        self.assertEqual(result.status, "NOT_AVAILABLE")
+        self.assertEqual(result.blockers, ["Gmsh missing"])
+        self.assertEqual(result.node_count, 0)
+        self.assertFalse(result.solver_run)
+        self.assertFalse(result.structural_safety_verified)
 
     def test_scaled_jacobian_flags_inverted_tetrahedron(self):
         points = np.asarray([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
