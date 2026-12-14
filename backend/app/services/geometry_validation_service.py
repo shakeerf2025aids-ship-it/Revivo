@@ -1,0 +1,696 @@
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+import numpy as np
+import trimesh
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
+
+from app.schemas.reconstruction import (
+    BoundingBox3D,
+    CalibrationAxis,
+    CalibrationUnits,
+    DimensionalComparisonEntry,
+    DimensionalMeasurementInput,
+    EngineeringValidationReport,
+    GeometryStatisticsSummary,
+    ModelUnits,
+    ReconstructionArtifactKind,
+    ReconstructionResponse,
+    ValidationCheckResult,
+)
+from app.services.mesh_service import GeometryProcessingError, compute_bounding_box
+
+MAX_SELF_INTERSECTION_FACES = 4000
+
+
+def _segment_intersects_triangle(
+    p: np.ndarray,
+    q: np.ndarray,
+    a: np.ndarray,
+    b: np.ndarray,
+    c: np.ndarray,
+    eps: float = 1e-6,
+) -> bool:
+    """Möller-Trumbore open segment vs triangle interior intersection test."""
+    direction = q - p
+    e1 = b - a
+    e2 = c - a
+    h = np.cross(direction, e2)
+    det = float(np.dot(e1, h))
+    if abs(det) <= 1e-10:
+        return False
+    inv_det = 1.0 / det
+    s = p - a
+    u = inv_det * float(np.dot(s, h))
+    if u <= eps or u >= 1.0 - eps:
+        return False
+    qvec = np.cross(s, e1)
+    v = inv_det * float(np.dot(direction, qvec))
+    if v <= eps or (u + v) >= 1.0 - eps:
+        return False
+    t = inv_det * float(np.dot(e2, qvec))
+    return eps < t < (1.0 - eps)
+
+
+def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
+    """
+    Detect non-adjacent intersecting triangles via AABB sweep + Möller-Trumbore edge-triangle tests.
+
+    Returns (pair_count, explanation). Returns (None, reason) if face count exceeds threshold.
+    """
+    face_count = int(len(mesh.faces))
+    if face_count < 2:
+        return 0, "Fewer than 2 faces; no self-intersections possible."
+    if face_count > MAX_SELF_INTERSECTION_FACES:
+        return (
+            None,
+            f"Skipped exact non-adjacent triangle intersection check ({face_count} faces exceeds {MAX_SELF_INTERSECTION_FACES}-face CPU limit).",
+        )
+
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    tris = verts[faces]
+    tri_min = np.min(tris, axis=1)
+    tri_max = np.max(tris, axis=1)
+
+    # Vectorized AABB overlap detection across upper triangle indices (i < j)
+    overlap_x = (tri_min[:, None, 0] <= tri_max[None, :, 0]) & (tri_max[:, None, 0] >= tri_min[None, :, 0])
+    overlap_y = (tri_min[:, None, 1] <= tri_max[None, :, 1]) & (tri_max[:, None, 1] >= tri_min[None, :, 1])
+    overlap_z = (tri_min[:, None, 2] <= tri_max[None, :, 2]) & (tri_max[:, None, 2] >= tri_min[None, :, 2])
+    cand_i, cand_j = np.where(np.triu(overlap_x & overlap_y & overlap_z, k=1))
+
+    if len(cand_i) == 0:
+        return 0, "No non-adjacent face AABB overlaps found."
+
+    intersection_count = 0
+    for idx in range(len(cand_i)):
+        i = int(cand_i[idx])
+        j = int(cand_j[idx])
+        fi = faces[i]
+        fj = faces[j]
+        # Skip faces sharing any vertex (adjacent edge/corner neighbors)
+        if (
+            fi[0] == fj[0] or fi[0] == fj[1] or fi[0] == fj[2]
+            or fi[1] == fj[0] or fi[1] == fj[1] or fi[1] == fj[2]
+            or fi[2] == fj[0] or fi[2] == fj[1] or fi[2] == fj[2]
+        ):
+            continue
+
+        a1, b1, c1 = tris[i]
+        a2, b2, c2 = tris[j]
+        if (
+            _segment_intersects_triangle(a1, b1, a2, b2, c2)
+            or _segment_intersects_triangle(b1, c1, a2, b2, c2)
+            or _segment_intersects_triangle(c1, a1, a2, b2, c2)
+            or _segment_intersects_triangle(a2, b2, a1, b1, c1)
+            or _segment_intersects_triangle(b2, c2, a1, b1, c1)
+            or _segment_intersects_triangle(c2, a2, a1, b1, c1)
+        ):
+            intersection_count += 1
+            if intersection_count >= 50:
+                return (
+                    intersection_count,
+                    "Stopped after detecting >= 50 non-adjacent self-intersecting triangle pairs.",
+                )
+
+    return intersection_count, (
+        "Zero non-adjacent self-intersecting triangle pairs detected."
+        if intersection_count == 0
+        else f"Detected {intersection_count} non-adjacent self-intersecting triangle pair(s)."
+    )
+
+
+def _select_validation_target(
+    job: ReconstructionResponse,
+    model_dir: Path,
+    requested_artifact: ReconstructionArtifactKind | None,
+) -> tuple[Path, ReconstructionArtifactKind, ModelUnits, bool]:
+    """Resolve unmodified artifact path and calibration context without mutating any files."""
+    resolved_dir = model_dir.resolve()
+    candidates_map: dict[ReconstructionArtifactKind, list[str]] = {
+        "calibrated_model": ["calibrated_model.glb", "calibrated_model.ply"],
+        "surface_mesh": ["surface_mesh.glb", "surface_mesh.ply"],
+        "approx_mesh": ["approx_model.glb"],
+        "dense_point_cloud_filtered": ["dense_filtered.ply"],
+        "dense_point_cloud_raw": ["dense_point_cloud.ply"],
+        "sparse_point_cloud": ["sparse_point_cloud.ply"],
+        "synthetic_fixture": ["synthetic_fixture.ply"],
+    }
+
+    if requested_artifact is not None:
+        filenames = candidates_map.get(requested_artifact, [])
+        for name in filenames:
+            path = (resolved_dir / name).resolve()
+            if path.parent == resolved_dir and path.is_file():
+                is_cal = requested_artifact == "calibrated_model" or (
+                    requested_artifact == "approx_mesh" and job.scale_calibration_status == "calibrated"
+                )
+                units: ModelUnits = (
+                    job.model_units if is_cal else "arbitrary_model_units"
+                )
+                return path, requested_artifact, units, is_cal
+        raise GeometryProcessingError(
+            f"Requested validation artifact '{requested_artifact}' is not present on disk.",
+            status_code=404,
+            code="validation_artifact_not_found",
+        )
+
+    order: list[ReconstructionArtifactKind] = [
+        "calibrated_model",
+        "surface_mesh",
+        "approx_mesh",
+        "dense_point_cloud_filtered",
+        "dense_point_cloud_raw",
+        "sparse_point_cloud",
+        "synthetic_fixture",
+    ]
+    for kind in order:
+        for name in candidates_map[kind]:
+            path = (resolved_dir / name).resolve()
+            if path.parent == resolved_dir and path.is_file():
+                is_cal = kind == "calibrated_model" or (
+                    kind == "approx_mesh" and job.scale_calibration_status == "calibrated"
+                )
+                units = job.model_units if is_cal else "arbitrary_model_units"
+                return path, kind, units, is_cal
+
+    raise GeometryProcessingError(
+        "No geometry artifact exists on disk to validate.",
+        status_code=404,
+        code="validation_artifact_not_found",
+    )
+
+
+def _load_geometry_raw(artifact_path: Path) -> trimesh.Trimesh | trimesh.PointCloud:
+    """Load mesh or point cloud without silent repair or cleanup."""
+    loaded = trimesh.load(artifact_path, process=False)
+    if isinstance(loaded, trimesh.Scene):
+        geoms = [g for g in loaded.geometry.values() if isinstance(g, trimesh.Trimesh)]
+        if geoms:
+            return geoms[0] if len(geoms) == 1 else trimesh.util.concatenate(geoms)
+        clouds = [g for g in loaded.geometry.values() if isinstance(g, trimesh.PointCloud)]
+        if clouds:
+            return clouds[0]
+        raise GeometryProcessingError("Scene contains no valid mesh or point cloud.", code="invalid_geometry")
+    if isinstance(loaded, (trimesh.Trimesh, trimesh.PointCloud)):
+        return loaded
+    raise GeometryProcessingError("Loaded geometry format could not be validated.", code="invalid_geometry")
+
+
+def _convert_length(value: float, from_unit: CalibrationUnits, to_unit: CalibrationUnits) -> float:
+    if from_unit == to_unit:
+        return value
+    if from_unit == "meters" and to_unit == "millimeters":
+        return value * 1000.0
+    if from_unit == "millimeters" and to_unit == "meters":
+        return value / 1000.0
+    return value
+
+
+def _compare_dimensions(
+    *,
+    bbox: BoundingBox3D | None,
+    model_units: ModelUnits,
+    is_calibrated: bool,
+    job: ReconstructionResponse,
+    measurements: list[DimensionalMeasurementInput],
+) -> tuple[list[DimensionalComparisonEntry], list[str]]:
+    if bbox is None or not measurements:
+        return [], []
+
+    axis_index = {"bbox_x": 0, "bbox_y": 1, "bbox_z": 2}
+    cal_record = job.scale_calibration_record
+    cal_axis = cal_record.reference_axis if (is_calibrated and cal_record) else None
+
+    comparisons: list[DimensionalComparisonEntry] = []
+    warnings: list[str] = []
+
+    for ref in measurements:
+        if ref.axis == "bbox_max_extent":
+            raw_model_val = float(max(bbox.dimensions))
+        else:
+            raw_model_val = float(bbox.dimensions[axis_index[ref.axis]])
+
+        if not is_calibrated or model_units == "arbitrary_model_units":
+            msg = (
+                f"Model is uncalibrated ({model_units}); physical deviation against "
+                f"{ref.measured_value:g} {ref.units} cannot be calculated without physical scale calibration."
+            )
+            warnings.append(msg)
+            comparisons.append(
+                DimensionalComparisonEntry(
+                    name=ref.name,
+                    axis=ref.axis,
+                    model_value=round(raw_model_val, 4),
+                    model_units=model_units,
+                    model_value_provenance="calculated",
+                    measured_value=round(float(ref.measured_value), 4),
+                    measured_units=ref.units,
+                    absolute_deviation=None,
+                    percentage_deviation=None,
+                    tolerance_percent=ref.tolerance_percent,
+                    status="uncalibrated_model",
+                    note=msg,
+                )
+            )
+            continue
+
+        # Model units are guaranteed millimeters or meters here
+        model_in_ref_units = _convert_length(raw_model_val, model_units, ref.units)
+        abs_dev = round(abs(model_in_ref_units - float(ref.measured_value)), 4)
+        pct_dev = round((abs_dev / float(ref.measured_value)) * 100.0, 3)
+        within = pct_dev <= float(ref.tolerance_percent)
+
+        if cal_axis == ref.axis:
+            model_prov = "user_provided"
+        elif job.mode == "single_image_approx":
+            model_prov = "assumed"
+        else:
+            model_prov = "estimated"
+
+        note = (
+            f"Within +/-{ref.tolerance_percent:g}% tolerance ({pct_dev:.2f}% deviation)."
+            if within
+            else f"Deviation ({pct_dev:.2f}%) exceeds +/-{ref.tolerance_percent:g}% reference tolerance."
+        )
+        if not within:
+            warnings.append(f"Dimensional check '{ref.name}': {note}")
+
+        comparisons.append(
+            DimensionalComparisonEntry(
+                name=ref.name,
+                axis=ref.axis,
+                model_value=round(model_in_ref_units, 4),
+                model_units=ref.units,
+                model_value_provenance=model_prov,
+                measured_value=round(float(ref.measured_value), 4),
+                measured_units=ref.units,
+                absolute_deviation=abs_dev,
+                percentage_deviation=pct_dev,
+                tolerance_percent=ref.tolerance_percent,
+                status="within_tolerance" if within else "deviation_exceeds_tolerance",
+                note=note,
+            )
+        )
+
+    return comparisons, warnings
+
+
+def validate_reconstruction_geometry(
+    *,
+    job: ReconstructionResponse,
+    model_dir: Path,
+    artifact_kind: ReconstructionArtifactKind | None = None,
+    measurements: list[DimensionalMeasurementInput] | None = None,
+) -> EngineeringValidationReport:
+    """
+    Evaluate reconstructed/calibrated 3D geometry without modifying source files on disk.
+    """
+    artifact_path, resolved_kind, active_units, is_calibrated = _select_validation_target(
+        job=job,
+        model_dir=model_dir,
+        requested_artifact=artifact_kind,
+    )
+    geometry = _load_geometry_raw(artifact_path)
+
+    is_synthetic = bool(job.is_synthetic_test_fixture or job.mode == "synthetic_ply_fixture")
+    data_origin = (
+        "synthetic_test_fixture"
+        if is_synthetic
+        else ("single_image_approximation" if job.mode == "single_image_approx" else "real_photogrammetry")
+    )
+
+    checks: list[ValidationCheckResult] = []
+    warnings: list[str] = []
+    errors: list[str] = []
+
+    if is_synthetic:
+        warnings.append("Validation ran on a synthetic test fixture — NOT a reconstructed physical product.")
+
+    verts = np.asarray(getattr(geometry, "vertices", np.empty((0, 3))), dtype=np.float64)
+    vertex_count = int(len(verts))
+    finite_vert_mask = np.all(np.isfinite(verts), axis=1) if vertex_count > 0 else np.array([], dtype=bool)
+    invalid_vertex_count = int(vertex_count - np.count_nonzero(finite_vert_mask)) if vertex_count > 0 else 0
+
+    if vertex_count == 0:
+        errors.append("Geometry contains 0 vertices.")
+        checks.append(
+            ValidationCheckResult(
+                check_id="vertices_validity",
+                name="Vertex Integrity",
+                status="failed",
+                details="Geometry contains no vertices.",
+                metric_value=0,
+            )
+        )
+    elif invalid_vertex_count > 0:
+        errors.append(f"Geometry contains {invalid_vertex_count} non-finite (NaN/Inf) vertices.")
+        checks.append(
+            ValidationCheckResult(
+                check_id="vertices_validity",
+                name="Vertex Integrity",
+                status="failed",
+                details=f"Found {invalid_vertex_count} NaN/Inf vertices out of {vertex_count}.",
+                metric_value=invalid_vertex_count,
+            )
+        )
+    else:
+        checks.append(
+            ValidationCheckResult(
+                check_id="vertices_validity",
+                name="Vertex Integrity",
+                status="passed",
+                details=f"All {vertex_count} vertices are finite 3D coordinates.",
+                metric_value=vertex_count,
+            )
+        )
+
+    is_mesh = isinstance(geometry, trimesh.Trimesh)
+    degenerate_count = 0
+    dup_verts = 0
+    dup_faces = 0
+    connected_comp: int | None = None
+    valid_normals: bool | None = None
+    consistent_winding: bool | None = None
+    watertight: bool | None = None
+    valid_volume: bool | None = None
+    self_intersections: int | None = None
+    surface_area: float | None = None
+    volume: float | None = None
+    face_count = 0
+
+    if vertex_count > 0 and invalid_vertex_count == 0:
+        _, unique_v_idx = np.unique(np.round(verts, 7), axis=0, return_index=True)
+        dup_verts = vertex_count - int(len(unique_v_idx))
+
+    if is_mesh:
+        faces = np.asarray(geometry.faces, dtype=np.int64)
+        face_count = int(len(faces))
+        valid_face_indices = (
+            face_count > 0
+            and vertex_count > 0
+            and int(np.min(faces)) >= 0
+            and int(np.max(faces)) < vertex_count
+        )
+        if not valid_face_indices:
+            errors.append("Mesh has missing faces or out-of-range vertex indices.")
+            checks.append(
+                ValidationCheckResult(
+                    check_id="faces_validity",
+                    name="Face Index Integrity",
+                    status="failed",
+                    details="Mesh contains zero faces or out-of-bounds vertex indices.",
+                    metric_value=face_count,
+                )
+            )
+        else:
+            checks.append(
+                ValidationCheckResult(
+                    check_id="faces_validity",
+                    name="Face Index Integrity",
+                    status="passed",
+                    details=f"All {face_count} triangle faces reference valid vertex indices.",
+                    metric_value=face_count,
+                )
+            )
+
+        if valid_face_indices and invalid_vertex_count == 0:
+            nondeg = geometry.nondegenerate_faces()
+            degenerate_count = int(np.count_nonzero(~nondeg))
+            if degenerate_count > 0:
+                warnings.append(f"Detected {degenerate_count} degenerate zero-area triangles.")
+            checks.append(
+                ValidationCheckResult(
+                    check_id="degenerate_triangles",
+                    name="Degenerate Triangles",
+                    status="warning" if degenerate_count > 0 else "passed",
+                    details=(
+                        f"{degenerate_count} degenerate triangles detected."
+                        if degenerate_count > 0
+                        else "Zero degenerate triangles detected."
+                    ),
+                    metric_value=degenerate_count,
+                )
+            )
+
+            dup_faces = int(np.count_nonzero(~geometry.unique_faces()))
+            has_dups = dup_verts > 0 or dup_faces > 0
+            if has_dups:
+                warnings.append(
+                    f"Duplicate geometry detected ({dup_verts} duplicate vertices, {dup_faces} duplicate faces)."
+                )
+            checks.append(
+                ValidationCheckResult(
+                    check_id="duplicate_geometry",
+                    name="Duplicate Vertices & Faces",
+                    status="warning" if has_dups else "passed",
+                    details=f"{dup_verts} duplicate vertices, {dup_faces} duplicate faces.",
+                    metric_value=dup_verts + dup_faces,
+                )
+            )
+
+            f_normals = getattr(geometry, "face_normals", None)
+            v_normals = getattr(geometry, "vertex_normals", None)
+            valid_f = (
+                f_normals is not None
+                and len(f_normals) == face_count
+                and bool(np.all(np.isfinite(f_normals)))
+                and bool(np.all(np.linalg.norm(f_normals, axis=1) > 1e-8))
+            )
+            valid_v = (
+                v_normals is not None
+                and len(v_normals) == vertex_count
+                and bool(np.all(np.isfinite(v_normals)))
+            )
+            valid_normals = valid_f and valid_v
+            consistent_winding = bool(geometry.is_winding_consistent)
+            norm_ok = valid_normals and consistent_winding
+            if not valid_normals:
+                errors.append("Mesh has invalid or zero-length surface normals (often caused by degenerate triangles).")
+            elif not consistent_winding:
+                warnings.append("Triangle winding order is inconsistent across adjacent edges.")
+            checks.append(
+                ValidationCheckResult(
+                    check_id="normals_and_winding",
+                    name="Normals & Winding Consistency",
+                    status="failed" if not valid_normals else ("warning" if not consistent_winding else "passed"),
+                    details=f"Valid normals: {valid_normals}; consistent winding: {consistent_winding}.",
+                    metric_value=norm_ok,
+                )
+            )
+
+            adj = geometry.face_adjacency
+            if adj is not None and len(adj) > 0:
+                mat = csr_matrix(
+                    (np.ones(len(adj), dtype=np.int8), (adj[:, 0], adj[:, 1])),
+                    shape=(face_count, face_count),
+                )
+                connected_comp, _ = connected_components(mat, directed=False)
+                connected_comp = int(connected_comp)
+            else:
+                connected_comp = face_count
+            if connected_comp > 1:
+                warnings.append(f"Mesh contains {connected_comp} disconnected surface components.")
+            checks.append(
+                ValidationCheckResult(
+                    check_id="connected_components",
+                    name="Connected Components",
+                    status="warning" if connected_comp > 1 else "passed",
+                    details=f"Mesh has {connected_comp} connected component(s).",
+                    metric_value=connected_comp,
+                )
+            )
+
+            watertight = bool(geometry.is_watertight)
+            valid_volume = bool(geometry.is_volume)
+            if not watertight:
+                warnings.append("Mesh is NOT watertight (open shell); enclosed volume is unverified.")
+            checks.append(
+                ValidationCheckResult(
+                    check_id="watertight_and_volume",
+                    name="Watertightness & Volume Validity",
+                    status="passed" if (watertight and valid_volume) else "warning",
+                    details=f"Watertight: {watertight}; valid closed volume: {valid_volume}.",
+                    metric_value=watertight,
+                )
+            )
+
+            self_intersections, si_msg = detect_self_intersections(geometry)
+            if self_intersections is None:
+                warnings.append(si_msg)
+                checks.append(
+                    ValidationCheckResult(
+                        check_id="self_intersections",
+                        name="Non-Adjacent Self-Intersections",
+                        status="skipped",
+                        details=si_msg,
+                        metric_value=None,
+                    )
+                )
+            elif self_intersections > 0:
+                warnings.append(si_msg)
+                checks.append(
+                    ValidationCheckResult(
+                        check_id="self_intersections",
+                        name="Non-Adjacent Self-Intersections",
+                        status="warning",
+                        details=si_msg,
+                        metric_value=self_intersections,
+                    )
+                )
+            else:
+                checks.append(
+                    ValidationCheckResult(
+                        check_id="self_intersections",
+                        name="Non-Adjacent Self-Intersections",
+                        status="passed",
+                        details=si_msg,
+                        metric_value=0,
+                    )
+                )
+
+            surface_area = round(float(geometry.area), 4)
+            volume = round(float(geometry.volume), 4) if valid_volume else None
+    else:
+        for cid, cname in [
+            ("faces_validity", "Face Index Integrity"),
+            ("degenerate_triangles", "Degenerate Triangles"),
+            ("normals_and_winding", "Normals & Winding Consistency"),
+            ("connected_components", "Connected Components"),
+            ("watertight_and_volume", "Watertightness & Volume Validity"),
+            ("self_intersections", "Non-Adjacent Self-Intersections"),
+        ]:
+            checks.append(
+                ValidationCheckResult(
+                    check_id=cid,
+                    name=cname,
+                    status="not_applicable",
+                    details="Artifact is a point cloud; surface mesh required for triangle topology checks.",
+                )
+            )
+        checks.append(
+            ValidationCheckResult(
+                check_id="duplicate_geometry",
+                name="Duplicate Points",
+                status="warning" if dup_verts > 0 else "passed",
+                details=f"{dup_verts} duplicate coordinates found.",
+                metric_value=dup_verts,
+            )
+        )
+        warnings.append("Point cloud artifact has no surface triangles; generate a surface mesh before CAD conversion.")
+
+    bbox: BoundingBox3D | None = None
+    if vertex_count > 0 and invalid_vertex_count == 0:
+        bbox = compute_bounding_box(geometry, units=active_units)
+        max_extent = max(bbox.dimensions)
+        if not is_calibrated:
+            warnings.append("Scale is uncalibrated (arbitrary_model_units); CAD export will lack physical size.")
+        checks.append(
+            ValidationCheckResult(
+                check_id="bounding_box_and_units",
+                name="Bounding Box & Scale Provenance",
+                status="warning" if (not is_calibrated or max_extent <= 1e-6) else "passed",
+                details=(
+                    f"Dimensions: {bbox.dimensions} ({active_units}); calibration status: "
+                    f"{'calibrated' if is_calibrated else 'uncalibrated'}."
+                ),
+                metric_value="calibrated" if is_calibrated else "uncalibrated",
+            )
+        )
+    else:
+        checks.append(
+            ValidationCheckResult(
+                check_id="bounding_box_and_units",
+                name="Bounding Box & Scale Provenance",
+                status="failed",
+                details="Cannot compute bounding box on empty or non-finite geometry.",
+            )
+        )
+
+    dim_comparisons, dim_warnings = _compare_dimensions(
+        bbox=bbox,
+        model_units=active_units,
+        is_calibrated=is_calibrated,
+        job=job,
+        measurements=measurements or [],
+    )
+    warnings.extend(dim_warnings)
+
+    has_failed_check = any(c.status == "failed" for c in checks) or len(errors) > 0
+    has_warning_check = any(c.status in ("warning", "skipped", "not_applicable") for c in checks) or len(warnings) > 0
+    if has_failed_check:
+        overall_status = "failed"
+    elif not is_mesh:
+        overall_status = "incomplete"
+    elif has_warning_check:
+        overall_status = "passed_with_warnings"
+    else:
+        overall_status = "passed"
+
+    has_dim_exceeded = any(c.status == "deviation_exceeds_tolerance" for c in dim_comparisons)
+    ready_for_cad = bool(
+        not has_failed_check
+        and not is_synthetic
+        and not has_dim_exceeded
+        and is_mesh
+        and is_calibrated
+        and degenerate_count == 0
+        and bool(valid_normals)
+        and (self_intersections == 0)
+    )
+
+    stats = GeometryStatisticsSummary(
+        geometry_type="triangle_mesh" if is_mesh else "point_cloud",
+        vertex_count=vertex_count,
+        face_count=face_count,
+        point_count=None if is_mesh else vertex_count,
+        degenerate_face_count=degenerate_count,
+        duplicate_vertex_count=dup_verts,
+        duplicate_face_count=dup_faces,
+        connected_components=connected_comp,
+        valid_normals=valid_normals,
+        consistent_winding=consistent_winding,
+        is_watertight=watertight,
+        is_valid_volume=valid_volume,
+        self_intersection_count=self_intersections,
+        bounding_box=bbox,
+        model_units=active_units,
+        surface_area=surface_area,
+        volume=volume,
+    )
+
+    limitations = [
+        "Mesh validation evaluates discrete geometry topology and user-supplied scale only.",
+        "Reconstructed meshes and single-image approximations are NOT parametric B-rep CAD solids.",
+    ]
+    if is_synthetic:
+        limitations.append("Source model is a synthetic test fixture, not physical product geometry.")
+
+    unverified_properties = [
+        "Material grade, alloy composition, density, and heat-treatment state are unverified.",
+        "Structural load capacity, stress concentration, and fatigue safety are unverified (no FEM simulation).",
+        "Manufacturing tolerances, GD&T datums, and machining allowances are unverified.",
+    ]
+
+    return EngineeringValidationReport(
+        report_id=uuid4().hex[:16],
+        generated_at_utc=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        reconstruction_id=job.reconstruction_id,
+        artifact_kind=resolved_kind,
+        data_origin=data_origin,
+        is_synthetic_test_fixture=is_synthetic,
+        overall_status=overall_status,
+        ready_for_cad_stage=ready_for_cad,
+        calibration_status="calibrated" if is_calibrated else "uncalibrated",
+        model_units=active_units,
+        scale_calibration_record=job.scale_calibration_record if is_calibrated else None,
+        geometry_stats=stats,
+        checks=checks,
+        dimensional_comparisons=dim_comparisons,
+        warnings=list(dict.fromkeys(warnings)),
+        errors=list(dict.fromkeys(errors)),
+        limitations=limitations,
+        unverified_properties=unverified_properties,
+    )
