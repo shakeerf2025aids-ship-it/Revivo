@@ -243,6 +243,19 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
                 </Canvas>
               </div>
               <p className="ws-muted-note">Nodes: {preview.node_ids.length.toLocaleString()} · Tetrahedra: {preview.tetrahedra.length.toLocaleString()} · Units: {preview.model_units} · Active tool: {mode === 'load' ? 'Load nodes' : 'Support nodes'}</p>
+              <div className="ws-fea-selection-review" aria-live="polite">
+                <strong>Selection review</strong>
+                <p className="ws-muted-note">Load region: {loadIds.length} node(s) · Support region: {supportIds.length} node(s) · Overlap: none</p>
+                <div className="ws-export-row">
+                  <span className="ws-muted-note">Load IDs: {loadIds.length ? loadIds.slice().sort((a, b) => a - b).join(', ') : 'None selected'}</span>
+                  <button type="button" className="ws-subtle-button" onClick={() => { setLoadIds([]); setSaved(null) }} disabled={busy || !loadIds.length}>Clear load</button>
+                </div>
+                <div className="ws-export-row">
+                  <span className="ws-muted-note">Support IDs: {supportIds.length ? supportIds.slice().sort((a, b) => a - b).join(', ') : 'None selected'}</span>
+                  <button type="button" className="ws-subtle-button" onClick={() => { setSupportIds([]); setSaved(null) }} disabled={busy || !supportIds.length}>Clear support</button>
+                </div>
+                <p className="ws-muted-note">Review these node IDs against the real mounting and loading interfaces before saving. Node counts do not establish physically correct boundary conditions.</p>
+              </div>
               <div className="ws-export-row">
                 <button type="button" className="ws-primary-button" onClick={saveSelection} disabled={busy || !loadIds.length || !supportIds.length}>Save Mesh Regions</button>
                 <button type="button" className="ws-subtle-button" onClick={() => { setLoadIds([]); setSupportIds([]); setSaved(null) }} disabled={busy}>Clear Selection</button>
