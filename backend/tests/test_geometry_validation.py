@@ -346,5 +346,24 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         self.assertIn("no overlapping AABB pairs", details)
 
 
+    def test_shared_vertex_candidate_is_reported_as_inconclusive(self) -> None:
+        mesh = trimesh.Trimesh(
+            vertices=np.asarray(
+                [
+                    [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0],
+                ],
+                dtype=np.float64,
+            ),
+            faces=np.asarray([[0, 1, 2], [3, 4, 5]], dtype=np.int64),
+            process=False,
+        )
+        count, details = detect_self_intersections(mesh)
+        self.assertEqual(count, 0)
+        self.assertIn("LIMITED_CHECK", details)
+        self.assertIn("shared one or more vertices", details)
+        self.assertIn("inconclusive", details)
+
+
 if __name__ == "__main__":
     unittest.main()
