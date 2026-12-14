@@ -36,6 +36,7 @@ export default function ModelComparison({
           onGridToggle={onGridToggle}
           onNotice={onNotice}
           redesigned
+          reconstruction={reconstruction}
           resetKey={resetKey}
         />
       </div>
