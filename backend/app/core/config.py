@@ -28,7 +28,10 @@ class Settings(BaseSettings):
     models_storage_dir: Path = BACKEND_ROOT / "storage" / "models"
     colmap_executable: str = "colmap"
     colmap_timeout_seconds: int = 300
+    colmap_use_gpu: bool = False
     preserve_multiview_intermediates: bool = True
+    dense_outlier_std_ratio: float = 2.5
+    dense_voxel_downsample_size: float = 0.0
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE_PATH,

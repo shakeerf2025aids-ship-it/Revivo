@@ -1,5 +1,6 @@
 import re
 import threading
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -7,16 +8,38 @@ from app.agents.reconstruction import ReconstructionAgent
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.schemas.reconstruction import (
+    ArtifactSummary,
     GeometryMetadataResponse,
     IntermediateCleanupResponse,
+    MeshCleanupReport,
     ModelFormat,
+    MultiViewOptions,
+    ProcessingStageRecord,
+    ReconstructionArtifactKind,
     ReconstructionMode,
     ReconstructionResponse,
     SingleViewAssumptions,
     SourceImageReference,
+    SurfaceMeshRequest,
 )
-from app.services.mesh_service import get_geometry_capabilities
+from app.services.mesh_service import (
+    GeometryProcessingError,
+    build_geometry_metadata,
+    export_mesh,
+    get_geometry_capabilities,
+    load_raw_point_cloud,
+    probe_colmap_executable,
+)
 from app.services.multiview_service import cleanup_multiview_intermediates
+from app.services.point_cloud_service import (
+    filter_and_downsample_point_cloud,
+    save_point_cloud_ply,
+)
+from app.services.surface_mesh_service import (
+    SurfaceReconstructionError,
+    reconstruct_surface_alpha_shape,
+    reconstruct_surface_colmap_poisson,
+)
 
 
 logger = get_logger(__name__)
@@ -82,19 +105,30 @@ class ReconstructionManager:
         source_images: list[SourceImageReference],
         settings: Settings,
         assumptions: SingleViewAssumptions | None = None,
+        multiview_options: MultiViewOptions | None = None,
     ) -> ReconstructionResponse:
         capabilities = get_geometry_capabilities(settings)
-        method = (
-            "Single-image parameterized visual approximation"
-            if mode == "single_image_approx"
-            else "COLMAP sparse Structure-from-Motion (SfM) photogrammetry"
-        )
+        if mode == "single_image_approx":
+            method = "Single-image parameterized visual approximation"
+            stage = "single_image_approx"
+        else:
+            active_mv = multiview_options or MultiViewOptions()
+            if active_mv.target == "dense_and_mesh":
+                method = "COLMAP sparse + dense MVS + surface mesh generation"
+                stage = "surface_mesh"
+            elif active_mv.target == "dense_point_cloud":
+                method = "COLMAP sparse SfM + dense MVS stereo fusion"
+                stage = "dense_point_cloud"
+            else:
+                method = "COLMAP sparse Structure-from-Motion (SfM) photogrammetry"
+                stage = "sparse_point_cloud"
         initial = ReconstructionResponse(
             reconstruction_id=reconstruction_id,
             mode=mode,
             status="queued",
             source_image_count=len(source_images),
             reconstruction_method=method,
+            reconstruction_stage=stage,
             source_images=source_images,
             editable_assumptions=assumptions if mode == "single_image_approx" else None,
             capabilities=capabilities,
@@ -111,6 +145,7 @@ class ReconstructionManager:
         source_images: list[SourceImageReference],
         settings: Settings,
         assumptions: SingleViewAssumptions | None = None,
+        multiview_options: MultiViewOptions | None = None,
     ) -> ReconstructionResponse:
         try:
             current = self.get_job(reconstruction_id, settings)
@@ -128,6 +163,7 @@ class ReconstructionManager:
                 output_dir=output_dir,
                 settings=settings,
                 assumptions=assumptions,
+                multiview_options=multiview_options,
             )
             self._save_job(settings, result)
             return result
@@ -179,30 +215,68 @@ class ReconstructionManager:
         reconstruction_id: str,
         requested_format: ModelFormat | None,
         settings: Settings,
+        requested_artifact: ReconstructionArtifactKind | None = None,
     ) -> tuple[Path, ModelFormat]:
         job = self.get_job(reconstruction_id, settings)
-        if job.status != "completed":
-            raise ReconstructionJobError(
-                f"Model file is unavailable because reconstruction status is '{job.status}'.",
-                status_code=409,
-                code="model_not_ready",
-            )
-
-        target_format = requested_format or job.model_format
-        if not target_format or target_format not in job.available_formats:
-            raise ReconstructionJobError(
-                f"Format '{requested_format}' is not available for reconstruction '{reconstruction_id}'.",
-                status_code=404,
-                code="format_not_available",
-            )
-
         model_dir = self._job_dir(settings.models_storage_dir, reconstruction_id)
-        if job.mode == "single_image_approx":
-            candidate_name = f"approx_model.{target_format}"
-        elif job.mode == "synthetic_ply_fixture":
-            candidate_name = f"synthetic_fixture.{target_format}"
+
+        artifact_prefixes: dict[ReconstructionArtifactKind, str] = {
+            "approx_mesh": "approx_model",
+            "sparse_point_cloud": "sparse_point_cloud",
+            "dense_point_cloud_raw": "dense_point_cloud",
+            "dense_point_cloud_filtered": "dense_filtered",
+            "surface_mesh": "surface_mesh",
+            "synthetic_fixture": "synthetic_fixture",
+        }
+
+        if requested_artifact is not None:
+            matching = next((a for a in job.artifacts if a.artifact_kind == requested_artifact), None)
+            if matching is None:
+                raise ReconstructionJobError(
+                    f"Artifact '{requested_artifact}' is not available for reconstruction '{reconstruction_id}'.",
+                    status_code=404,
+                    code="artifact_not_available",
+                )
+            target_format = requested_format or matching.model_format
+            if target_format not in matching.available_formats:
+                raise ReconstructionJobError(
+                    f"Format '{requested_format}' is not available for artifact '{requested_artifact}'.",
+                    status_code=404,
+                    code="format_not_available",
+                )
+            candidate_name = f"{artifact_prefixes[requested_artifact]}.{target_format}"
         else:
-            candidate_name = f"sparse_point_cloud.{target_format}"
+            if job.status != "completed":
+                raise ReconstructionJobError(
+                    f"Model file is unavailable because reconstruction status is '{job.status}'.",
+                    status_code=409,
+                    code="model_not_ready",
+                )
+
+            target_format = requested_format or job.model_format
+            if not target_format or target_format not in job.available_formats:
+                raise ReconstructionJobError(
+                    f"Format '{requested_format}' is not available for reconstruction '{reconstruction_id}'.",
+                    status_code=404,
+                    code="format_not_available",
+                )
+
+            if job.mode == "single_image_approx":
+                candidate_name = f"approx_model.{target_format}"
+            elif job.mode == "synthetic_ply_fixture":
+                if job.surface_mesh_report and job.surface_mesh_report.succeeded and target_format in ("glb", "stl"):
+                    candidate_name = f"surface_mesh.{target_format}"
+                elif job.reconstruction_stage == "surface_mesh" and (model_dir / f"surface_mesh.{target_format}").is_file():
+                    candidate_name = f"surface_mesh.{target_format}"
+                else:
+                    candidate_name = f"synthetic_fixture.{target_format}"
+            elif job.reconstruction_stage == "surface_mesh":
+                candidate_name = f"surface_mesh.{target_format}"
+            elif job.reconstruction_stage == "dense_point_cloud":
+                candidate_name = f"dense_filtered.{target_format}"
+            else:
+                candidate_name = f"sparse_point_cloud.{target_format}"
+
         candidate = (model_dir / candidate_name).resolve()
         if candidate.parent != model_dir or not candidate.is_file():
             raise ReconstructionJobError(
@@ -227,6 +301,23 @@ class ReconstructionManager:
             raise ReconstructionJobError("Unsafe fixture output path.", status_code=400, code="unsafe_path")
         target.write_bytes(ply_bytes)
 
+        fixture_artifact = ArtifactSummary(
+            artifact_kind="synthetic_fixture",
+            label=f"Synthetic PLY Fixture ({kind})",
+            geometry_type="triangle_mesh" if (geometry_metadata.face_count or 0) > 0 else "point_cloud",
+            model_format="ply",
+            available_formats=["ply"],
+            download_url=f"/api/reconstructions/{reconstruction_id}/model?artifact=synthetic_fixture&format=ply",
+            vertex_count=geometry_metadata.vertex_count,
+            face_count=geometry_metadata.face_count,
+            point_count=geometry_metadata.point_count,
+            bounding_box=geometry_metadata.bounding_box,
+            model_units="arbitrary_model_units",
+            scale_calibration_status="uncalibrated",
+            is_source_preserved=True,
+            notes=["Synthetic test fixture preserved unmodified; NOT reconstructed product geometry."],
+        )
+
         response = ReconstructionResponse(
             reconstruction_id=reconstruction_id,
             mode="synthetic_ply_fixture",
@@ -241,6 +332,7 @@ class ReconstructionManager:
             model_units="arbitrary_model_units",
             scale_calibration_status="uncalibrated",
             reconstruction_method=f"Synthetic PLY test fixture ({kind}); NOT reconstructed product geometry",
+            reconstruction_stage="synthetic_fixture",
             quality_assessment=None,
             confidence_score=None,
             geometry_metadata=geometry_metadata,
@@ -250,6 +342,7 @@ class ReconstructionManager:
                 "Not generated from any uploaded photograph or COLMAP reconstruction.",
             ],
             processing_errors=[],
+            artifacts=[fixture_artifact],
             capabilities=get_geometry_capabilities(settings),
             is_synthetic_test_fixture=True,
         )
@@ -304,6 +397,225 @@ class ReconstructionManager:
             intermediate_artifacts_retained=False,
             removed_paths=removed,
         )
+
+    def generate_surface_mesh_for_job(
+        self,
+        reconstruction_id: str,
+        request: SurfaceMeshRequest,
+        settings: Settings,
+    ) -> ReconstructionResponse:
+        job = self.get_job(reconstruction_id, settings)
+        if job.status != "completed":
+            raise ReconstructionJobError(
+                f"Point-cloud meshing requires a completed job (current status: '{job.status}').",
+                status_code=409,
+                code="job_not_completed",
+            )
+
+        model_dir = self._job_dir(settings.models_storage_dir, reconstruction_id)
+        candidate_sources = [
+            model_dir / "dense_point_cloud.ply",
+            model_dir / "sparse_point_cloud.ply",
+            model_dir / "synthetic_fixture.ply",
+        ]
+        source_ply = next((path for path in candidate_sources if path.is_file()), None)
+        if source_ply is None:
+            raise ReconstructionJobError(
+                "No source PLY point cloud exists for this reconstruction.",
+                status_code=404,
+                code="source_point_cloud_missing",
+            )
+
+        stages = [
+            s
+            for s in job.stages
+            if s.stage not in ("point_cloud_filtering", "surface_mesh_generation")
+        ]
+        artifacts = [
+            a
+            for a in job.artifacts
+            if a.artifact_kind not in ("dense_point_cloud_filtered", "surface_mesh")
+        ]
+
+        filter_started = time.perf_counter()
+        try:
+            raw_cloud = load_raw_point_cloud(source_ply)
+            filtered_cloud, pc_report = filter_and_downsample_point_cloud(
+                raw_cloud,
+                remove_outliers=request.enable_outlier_filtering,
+                outlier_std_ratio=request.outlier_std_ratio,
+                voxel_size=request.downsample_voxel_size,
+            )
+            filtered_ply = save_point_cloud_ply(filtered_cloud, model_dir / "dense_filtered.ply")
+        except GeometryProcessingError as exc:
+            stages.append(
+                ProcessingStageRecord(
+                    stage="point_cloud_filtering",
+                    status="failed",
+                    duration_seconds=round(time.perf_counter() - filter_started, 4),
+                    error=exc.message,
+                )
+            )
+            failed_job = job.model_copy(update={"stages": stages})
+            self._save_job(settings, failed_job)
+            raise ReconstructionJobError(exc.message, status_code=exc.status_code, code=exc.code) from exc
+
+        stages.append(
+            ProcessingStageRecord(
+                stage="point_cloud_filtering",
+                status="completed",
+                duration_seconds=round(time.perf_counter() - filter_started, 4),
+                command_excerpt=pc_report.filter_method,
+            )
+        )
+        filtered_meta = build_geometry_metadata(
+            reconstruction_id=reconstruction_id,
+            geometry=filtered_cloud,
+            model_format="ply",
+            available_formats=["ply"],
+            model_units=job.model_units,
+            scale_calibrated=job.scale_calibration_status == "calibrated",
+        )
+        artifacts.append(
+            ArtifactSummary(
+                artifact_kind="dense_point_cloud_filtered",
+                label="Filtered Point Cloud (Derived)",
+                geometry_type="point_cloud",
+                model_format="ply",
+                available_formats=["ply"],
+                download_url=f"/api/reconstructions/{reconstruction_id}/model?artifact=dense_point_cloud_filtered&format=ply",
+                vertex_count=filtered_meta.vertex_count,
+                face_count=0,
+                point_count=filtered_meta.point_count,
+                bounding_box=filtered_meta.bounding_box,
+                model_units=job.model_units,
+                scale_calibration_status=job.scale_calibration_status,
+                is_source_preserved=False,
+                notes=[
+                    f"Derived via {pc_report.filter_method}; original {source_ply.name} preserved untouched."
+                ],
+            )
+        )
+
+        try:
+            if request.surface_method == "colmap_poisson":
+                probe = probe_colmap_executable(settings)
+                if not probe.operational or not probe.resolved_path:
+                    raise SurfaceReconstructionError(
+                        probe.error or "COLMAP is not operational on the host for poisson_mesher.",
+                        code="colmap_unavailable",
+                    )
+                poisson_ply = model_dir / "meshed_poisson.ply"
+                surface_mesh, surface_report, stage_info = reconstruct_surface_colmap_poisson(
+                    colmap_executable=probe.resolved_path,
+                    input_ply_path=filtered_ply,
+                    output_ply_path=poisson_ply,
+                    work_dir=model_dir,
+                    timeout_seconds=settings.colmap_timeout_seconds,
+                )
+                stages.append(
+                    ProcessingStageRecord(
+                        stage="surface_mesh_generation",
+                        status="completed",
+                        duration_seconds=float(stage_info["duration_seconds"]),
+                        exit_code=int(stage_info["exit_code"]),
+                        command_excerpt=stage_info["command_excerpt"],
+                    )
+                )
+            else:
+                surface_mesh, surface_report = reconstruct_surface_alpha_shape(filtered_cloud)
+                stages.append(
+                    ProcessingStageRecord(
+                        stage="surface_mesh_generation",
+                        status="completed",
+                        duration_seconds=surface_report.processing_time_seconds,
+                        command_excerpt=surface_report.method,
+                    )
+                )
+
+            export_mesh(surface_mesh, model_dir, base_name="surface_mesh", formats=("glb", "stl", "ply"))
+        except (SurfaceReconstructionError, GeometryProcessingError) as exc:
+            failed_report = getattr(exc, "report", None)
+            stages.append(
+                ProcessingStageRecord(
+                    stage="surface_mesh_generation",
+                    status="failed",
+                    duration_seconds=failed_report.processing_time_seconds if failed_report else None,
+                    error=exc.message,
+                )
+            )
+            updated_fail = job.model_copy(
+                update={
+                    "stages": stages,
+                    "artifacts": artifacts,
+                    "point_cloud_report": pc_report,
+                    "surface_mesh_report": failed_report,
+                }
+            )
+            self._save_job(settings, updated_fail)
+            raise ReconstructionJobError(exc.message, status_code=422, code=exc.code) from exc
+
+        mesh_cleanup = MeshCleanupReport(
+            removed_duplicate_faces=0,
+            removed_degenerate_faces=0,
+            merged_vertices=0,
+            is_watertight=surface_report.is_watertight,
+            is_valid_volume=surface_report.is_valid_volume,
+        )
+        surface_meta = build_geometry_metadata(
+            reconstruction_id=reconstruction_id,
+            geometry=surface_mesh,
+            model_format="glb",
+            available_formats=["glb", "stl", "ply"],
+            model_units=job.model_units,
+            scale_calibrated=job.scale_calibration_status == "calibrated",
+            cleanup_report=mesh_cleanup,
+        )
+        artifacts.append(
+            ArtifactSummary(
+                artifact_kind="surface_mesh",
+                label=f"Surface Mesh ({surface_report.method})",
+                geometry_type="triangle_mesh",
+                model_format="glb",
+                available_formats=["glb", "stl", "ply"],
+                download_url=f"/api/reconstructions/{reconstruction_id}/model?artifact=surface_mesh&format=glb",
+                vertex_count=surface_meta.vertex_count,
+                face_count=surface_meta.face_count,
+                point_count=None,
+                bounding_box=surface_meta.bounding_box,
+                model_units=job.model_units,
+                scale_calibration_status=job.scale_calibration_status,
+                is_source_preserved=False,
+                notes=[
+                    f"Watertight: {surface_report.is_watertight} · Components: {surface_report.connected_components}"
+                ],
+            )
+        )
+
+        prefix = "Synthetic fixture surface mesh via " if job.is_synthetic_test_fixture else "Multi-view point cloud + "
+        updated_job = job.model_copy(
+            update={
+                "model_file_url": f"/api/reconstructions/{reconstruction_id}/model?artifact=surface_mesh&format=glb",
+                "model_format": "glb",
+                "available_formats": ["glb", "stl", "ply"],
+                "vertex_count": surface_meta.vertex_count,
+                "face_count": surface_meta.face_count,
+                "point_count": pc_report.downsampled_point_count,
+                "bounding_box": surface_meta.bounding_box,
+                "reconstruction_method": f"{prefix}{surface_report.method}",
+                "reconstruction_stage": "surface_mesh",
+                "geometry_metadata": surface_meta,
+                "stages": stages,
+                "artifacts": artifacts,
+                "point_cloud_report": pc_report,
+                "surface_mesh_report": surface_report,
+                "known_limitations": list(
+                    dict.fromkeys([*(job.known_limitations or []), *surface_report.limitations])
+                ),
+            }
+        )
+        self._save_job(settings, updated_job)
+        return updated_job
 
 
 reconstruction_manager = ReconstructionManager()
