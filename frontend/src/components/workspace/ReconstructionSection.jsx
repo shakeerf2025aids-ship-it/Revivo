@@ -281,15 +281,30 @@ export default function ReconstructionSection({
   }
 
   function updateAssumptionField(field, value) {
-    setAssumptions((current) => ({
-      ...current,
-      [field]:
-        field === 'profile_type'
-          ? value
-          : field === 'calibrated_base_length_mm'
-            ? value
-            : Number(value),
-    }))
+    const nextValue =
+      field === 'profile_type' || field === 'calibrated_base_length_mm'
+        ? value
+        : Number(value)
+    setAssumptions((current) => ({ ...current, [field]: nextValue }))
+
+    // Keep the concept viewport in sync while the user edits the assumptions.
+    // Persisting the assumptions and regenerating the backend approximation
+    // remains an explicit action via Update Approximate Mesh.
+    if (reconstruction?.mode === 'single_image_approx' && reconstruction?.status === 'completed') {
+      const validNumeric =
+        field === 'profile_type' ||
+        field === 'calibrated_base_length_mm' ||
+        (Number.isFinite(nextValue) && nextValue > 0)
+      if (validNumeric) {
+        onReconstructionChange({
+          ...reconstruction,
+          editable_assumptions: {
+            ...(reconstruction.editable_assumptions || buildAssumptionsPayload()),
+            [field]: field === 'calibrated_base_length_mm' && value === '' ? null : nextValue,
+          },
+        })
+      }
+    }
   }
 
   function buildAssumptionsPayload() {
