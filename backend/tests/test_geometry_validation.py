@@ -335,10 +335,25 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
             process=False,
         )
         count, details = detect_self_intersections(mesh)
+        self.assertEqual(count, 1)
+        self.assertIn("Detected 1 non-adjacent self-intersecting triangle pair", details)
+        self.assertNotIn("LIMITED_CHECK", details)
+
+    def test_coplanar_non_overlapping_triangles_are_not_intersections(self) -> None:
+        mesh = trimesh.Trimesh(
+            vertices=np.asarray(
+                [
+                    [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0],
+                    [1.2, 1.2, 0.0], [2.2, 1.2, 0.0], [1.2, 2.2, 0.0],
+                ],
+                dtype=np.float64,
+            ),
+            faces=np.asarray([[0, 1, 2], [3, 4, 5]], dtype=np.int64),
+            process=False,
+        )
+        count, details = detect_self_intersections(mesh)
         self.assertEqual(count, 0)
-        self.assertIn("LIMITED_CHECK", details)
-        self.assertIn("Coplanar overlaps are not tested", details)
-        self.assertIn("inconclusive", details)
+        self.assertNotIn("LIMITED_CHECK", details)
 
     def test_separated_triangle_bounds_are_a_clean_negative(self) -> None:
         mesh = trimesh.Trimesh(
