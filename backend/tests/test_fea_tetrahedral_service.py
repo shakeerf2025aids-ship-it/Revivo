@@ -207,3 +207,84 @@ $EndElements
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TetrahedralMeshServiceOrchestrationTests(unittest.TestCase):
+    MSH2 = """$MeshFormat
+2.2 0 8
+$EndMeshFormat
+$Nodes
+4
+1 0 0 0
+2 1 0 0
+3 0 1 0
+4 0 0 1
+$EndNodes
+$Elements
+1
+1 4 0 1 2 3 4
+$EndElements
+"""
+
+    def _run_service(self, subprocess_side_effect):
+        from types import SimpleNamespace
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        mesh_dir = Path(temp.name)
+        cad_report = SimpleNamespace(
+            geometry_validation_status="PASS",
+            scale_calibrated=True,
+            units="mm",
+        )
+        job = SimpleNamespace(cad_report=cad_report, is_synthetic_test_fixture=False)
+        capability = Mock(
+            available=True,
+            error=None,
+            version="Gmsh test version",
+            resolved_executable="gmsh",
+        )
+        audit = Mock(status="SURFACE_MESH_AUDITED", warnings=[])
+        patches = [
+            patch("app.services.fea_tetrahedral_service.probe_gmsh", return_value=capability),
+            patch("app.services.fea_tetrahedral_service.reconstruction_manager.get_job", return_value=job),
+            patch("app.services.fea_tetrahedral_service.reconstruction_manager.resolve_cad_stl_file", return_value=mesh_dir / "source.stl"),
+            patch("app.services.fea_tetrahedral_service.audit_cad_surface_mesh", return_value=audit),
+            patch("app.services.fea_tetrahedral_service.reconstruction_manager._job_dir", return_value=mesh_dir),
+            patch("app.services.fea_tetrahedral_service.subprocess.run", side_effect=subprocess_side_effect),
+        ]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        result = generate_tetrahedral_mesh("b" * 32, Settings())
+        return result, mesh_dir
+
+    def test_service_orchestrates_successful_mocked_gmsh_output(self):
+        def fake_run(command, **kwargs):
+            output = Path(command[command.index("-o") + 1])
+            output.write_text(self.MSH2, encoding="utf-8")
+            return Mock(returncode=0, stdout="mesh complete", stderr="")
+
+        result, mesh_dir = self._run_service(fake_run)
+        self.assertEqual(result.status, "GENERATED")
+        self.assertEqual(result.node_count, 4)
+        self.assertEqual(result.tetrahedron_count, 1)
+        self.assertFalse(result.solver_run)
+        self.assertFalse(result.structural_safety_verified)
+        self.assertTrue((mesh_dir / "fea_volume_mesh.geo").is_file())
+
+    def test_service_reports_gmsh_nonzero_exit(self):
+        def fake_run(command, **kwargs):
+            return Mock(returncode=2, stdout="", stderr="synthetic Gmsh failure")
+
+        result, _ = self._run_service(fake_run)
+        self.assertEqual(result.status, "NOT_READY")
+        self.assertIn("Gmsh failed", result.blockers[0])
+
+    def test_service_reports_gmsh_timeout(self):
+        def fake_run(command, **kwargs):
+            raise __import__("subprocess").TimeoutExpired(command, 180)
+
+        result, _ = self._run_service(fake_run)
+        self.assertEqual(result.status, "NOT_READY")
+        self.assertIn("timed out", result.blockers[0])
