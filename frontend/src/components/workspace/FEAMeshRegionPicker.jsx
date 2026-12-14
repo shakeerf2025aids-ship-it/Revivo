@@ -48,6 +48,7 @@ function buildGeometry(preview) {
   for (const key of surfaceEdges) { const [a, b] = key.split(':').map(Number); edgePositions.push(...normalized[a], ...normalized[b]) }
   const surfaceGeometry = new BufferGeometry()
   surfaceGeometry.setAttribute('position', new Float32BufferAttribute(surfacePositions, 3))
+  surfaceGeometry.computeVertexNormals()
   const lineGeometry = new BufferGeometry()
   lineGeometry.setAttribute('position', new Float32BufferAttribute(edgePositions, 3))
   const pointGeometry = new BufferGeometry()
@@ -198,7 +199,7 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
         <strong>3D Mesh Region Selection</strong>
         <StatusBadge tone={saved ? 'saved' : 'pending'}>{saved ? 'SAVED' : 'UNSAVED'}</StatusBadge>
       </div>
-      <p className="ws-muted-note">Click mesh nodes to assign them to the active region. Orange = load, green = support. Rotate and zoom to inspect the mesh. Node selection identifies mesh points only, not physical faces or verified load distributions.</p>
+      <p className="ws-muted-note">Click mesh nodes to assign them to the active region. Orange = load, green = support. Rotate and zoom to inspect the mesh. Node selection identifies mesh node points only, not physical faces or verified load distributions.</p>
       {!canLoad && <p className="ws-validation-error">A currently validated tetrahedral mesh and matching source STL identity are required.</p>}
       {canLoad && (
         <>
