@@ -71,13 +71,17 @@ function MeshScene({ preview, selectedLoad, selectedSupport, onNodeClick }) {
     return g
   }, [supportPositions])
 
+  // Keep the stable mesh geometry alive when only selection overlays change.
   useEffect(() => () => {
     geometry.surfaceGeometry.dispose()
     geometry.lineGeometry.dispose()
     geometry.pointGeometry.dispose()
+  }, [geometry])
+
+  useEffect(() => () => {
     loadGeometry.dispose()
     supportGeometry.dispose()
-  }, [geometry, loadGeometry, supportGeometry])
+  }, [loadGeometry, supportGeometry])
 
   return (
     <>
@@ -89,7 +93,7 @@ function MeshScene({ preview, selectedLoad, selectedSupport, onNodeClick }) {
       <lineSegments geometry={geometry.lineGeometry}>
         <lineBasicMaterial color="#8da5b1" transparent opacity={0.8} />
       </lineSegments>
-      <points geometry={geometry.pointGeometry} onPointerDown={(event) => {
+      <points geometry={geometry.pointGeometry} onClick={(event) => {
         event.stopPropagation()
         if (Number.isInteger(event.index)) onNodeClick(preview.node_ids[event.index])
       }}>
