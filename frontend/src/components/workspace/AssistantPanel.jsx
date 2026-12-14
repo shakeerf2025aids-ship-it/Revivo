@@ -783,7 +783,10 @@ export default function AssistantPanel({
           onReconstructionChange={onReconstructionChange}
           reconstruction={reconstruction}
         />
-        <FEAPreflightSection />
+        <FEAPreflightSection
+          onNotice={onNotice}
+          reconstruction={reconstruction}
+        />
       </div>
     </aside>
   )

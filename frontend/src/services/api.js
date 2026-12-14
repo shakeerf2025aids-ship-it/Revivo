@@ -321,3 +321,48 @@ export async function runFEAPreflight(payload) {
     throw extractApiError(error, 'FEA input preflight failed.')
   }
 }
+
+export async function getFEAVolumeMeshCapabilities() {
+  try {
+    const response = await api.get('/api/fea/volume-mesh/capabilities')
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Unable to read Gmsh tetrahedral mesher capabilities.')
+  }
+}
+
+export async function auditFEASurfaceMesh(reconstructionId) {
+  try {
+    const response = await api.post(`/api/fea/mesh-audit/${reconstructionId}`, {}, { timeout: 20000 })
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'CAD surface mesh audit failed.')
+  }
+}
+
+export async function generateFEATetrahedralMesh(reconstructionId) {
+  try {
+    const response = await api.post(`/api/fea/volume-mesh/${reconstructionId}`, {}, { timeout: 190000 })
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Tetrahedral volume mesh generation failed.')
+  }
+}
+
+export async function getFEAReadiness(reconstructionId) {
+  try {
+    const response = await api.get(`/api/fea/readiness/${reconstructionId}`)
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Unable to read FEA engineering readiness report.')
+  }
+}
+
+export async function runFEASolver(reconstructionId, payload) {
+  try {
+    const response = await api.post(`/api/fea/solve/${reconstructionId}`, payload, { timeout: 190000 })
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'FEA solver execution request failed.')
+  }
+}

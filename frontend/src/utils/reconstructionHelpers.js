@@ -132,3 +132,54 @@ export function deriveCadValidationUiState({ reconstruction, capabilities }) {
     report,
   }
 }
+
+export function getFeaStatusTone(status) {
+  switch (status) {
+    case 'VALIDATED':
+    case 'SOLVED':
+    case 'AVAILABLE':
+    case 'SURFACE_MESH_AUDITED':
+      return 'saved'
+    case 'GENERATED':
+    case 'PARTIALLY_AVAILABLE':
+      return 'unsaved'
+    case 'FAILED':
+      return 'failed'
+    case 'NOT_READY':
+    case 'NOT_AVAILABLE':
+    case 'NOT_RUN':
+    default:
+      return 'pending'
+  }
+}
+
+export function deriveFeaReadinessUiState({ readiness, mesherCaps, reconstruction }) {
+  const mesherAvailable =
+    readiness !== null && readiness !== undefined
+      ? Boolean(readiness.mesher_available)
+      : Boolean(mesherCaps?.available)
+
+  const mesherVersion = readiness?.mesher_version || mesherCaps?.version || null
+  const mesherError = mesherCaps?.error || null
+  const meshGenerationStatus =
+    readiness?.tetrahedral_mesh_generation_status ||
+    (mesherAvailable ? 'NOT_READY' : 'NOT_AVAILABLE')
+  const meshValidationStatus =
+    readiness?.tetrahedral_mesh_validation_status ||
+    (mesherAvailable ? 'NOT_READY' : 'NOT_AVAILABLE')
+
+  return {
+    hasReconstruction: Boolean(reconstruction?.reconstruction_id && reconstruction?.status === 'completed'),
+    mesherAvailable,
+    mesherVersion,
+    mesherError,
+    overallStatus: readiness?.status || (mesherAvailable ? 'NOT_READY' : 'NOT_AVAILABLE'),
+    meshGenerationStatus,
+    meshValidationStatus,
+    nodeCount: readiness?.node_count ?? 0,
+    tetrahedronCount: readiness?.tetrahedron_count ?? 0,
+    connectedRegions: readiness?.connected_volume_regions ?? 0,
+    blockers: readiness?.blockers || [],
+    warnings: readiness?.warnings || [],
+  }
+}
