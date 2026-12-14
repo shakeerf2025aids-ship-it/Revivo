@@ -306,39 +306,51 @@ export default function ModelViewer({
   }, [hasActiveModel])
 
   const activeKind = activeArtifact?.artifact_kind || reconstruction?.reconstruction_stage
+  const unitNote =
+    reconstruction?.scale_calibration_status === 'calibrated'
+      ? `${reconstruction.scale_calibration_status} · ${reconstruction.model_units}`
+      : 'uncalibrated (arbitrary_model_units)'
   const subtitle = !hasActiveModel
     ? 'Illustrative · not to scale'
     : isLocalPlyPreview
       ? 'Local PLY preview · uncalibrated'
       : isSyntheticFixture
-        ? activeKind === 'surface_mesh'
-          ? 'Synthetic fixture mesh · not a product'
-          : 'Synthetic test PLY · not a product'
-        : activeKind === 'surface_mesh'
-          ? `Surface mesh · ${reconstruction.scale_calibration_status}`
-          : activeKind === 'dense_point_cloud_raw'
-            ? `Dense fused cloud (raw) · ${reconstruction.scale_calibration_status}`
-            : activeKind === 'dense_point_cloud_filtered'
-              ? `Dense cloud (filtered) · ${reconstruction.scale_calibration_status}`
-              : activeKind === 'sparse_point_cloud' || reconstruction?.mode === 'multi_view_photogrammetry'
-                ? `Sparse point cloud · ${reconstruction.scale_calibration_status}`
-                : `Approximate mesh · ${reconstruction.scale_calibration_status}`
+        ? activeKind === 'calibrated_model'
+          ? `Synthetic fixture (${unitNote}) · not a product`
+          : activeKind === 'surface_mesh'
+            ? 'Synthetic fixture mesh · not a product'
+            : 'Synthetic test PLY · not a product'
+        : activeKind === 'calibrated_model'
+          ? `Calibrated 3D model · ${unitNote}`
+          : activeKind === 'surface_mesh'
+            ? `Surface mesh · ${unitNote}`
+            : activeKind === 'dense_point_cloud_raw'
+              ? `Dense fused cloud (raw) · ${unitNote}`
+              : activeKind === 'dense_point_cloud_filtered'
+                ? `Dense cloud (filtered) · ${unitNote}`
+                : activeKind === 'sparse_point_cloud' || reconstruction?.mode === 'multi_view_photogrammetry'
+                  ? `Sparse point cloud · ${unitNote}`
+                  : `Approximate mesh · ${unitNote}`
 
   const caption = !hasActiveModel
     ? `${redesigned ? 'AI REDESIGNED DESIGN' : 'ORIGINAL DESIGN'} · SAMPLE MODEL`
     : isLocalPlyPreview
       ? `LOCAL PLY PREVIEW · UNCALIBRATED${loadStatus.parsedStats ? ` · ${loadStatus.parsedStats.vertexCount} VERTS / ${loadStatus.parsedStats.faceCount} FACES` : ''}`
       : isSyntheticFixture
-        ? activeKind === 'surface_mesh'
-          ? 'SYNTHETIC TEST FIXTURE · SURFACE MESH · NOT A PRODUCT'
-          : 'SYNTHETIC TEST GEOMETRY · PLY · NOT A RECONSTRUCTED PRODUCT'
-        : activeKind === 'surface_mesh'
-          ? `RECONSTRUCTED SURFACE MESH · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
-          : activeKind === 'dense_point_cloud_raw' || activeKind === 'dense_point_cloud_filtered'
-            ? `DENSE POINT CLOUD · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
-            : activeKind === 'sparse_point_cloud' || reconstruction?.mode === 'multi_view_photogrammetry'
-              ? `SPARSE POINT CLOUD · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
-              : `RECONSTRUCTED MESH · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
+        ? activeKind === 'calibrated_model'
+          ? `SYNTHETIC TEST FIXTURE · CALIBRATED (${reconstruction.model_units.toUpperCase()}) · NOT A PRODUCT`
+          : activeKind === 'surface_mesh'
+            ? 'SYNTHETIC TEST FIXTURE · SURFACE MESH · NOT A PRODUCT'
+            : 'SYNTHETIC TEST GEOMETRY · PLY · NOT A RECONSTRUCTED PRODUCT'
+        : activeKind === 'calibrated_model'
+          ? `CALIBRATED 3D GEOMETRY · ${reconstruction.model_units.toUpperCase()} · USER REFERENCE`
+          : activeKind === 'surface_mesh'
+            ? `RECONSTRUCTED SURFACE MESH · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
+            : activeKind === 'dense_point_cloud_raw' || activeKind === 'dense_point_cloud_filtered'
+              ? `DENSE POINT CLOUD · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
+              : activeKind === 'sparse_point_cloud' || reconstruction?.mode === 'multi_view_photogrammetry'
+                ? `SPARSE POINT CLOUD · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
+                : `RECONSTRUCTED MESH · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
 
   return (
     <section

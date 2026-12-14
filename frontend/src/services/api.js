@@ -219,3 +219,16 @@ export async function generateSurfaceMesh(reconstructionId, options) {
     throw extractApiError(error, 'Failed to generate surface mesh from point cloud.')
   }
 }
+
+export async function calibrateReconstruction(reconstructionId, payload) {
+  try {
+    const response = await api.post(
+      `/api/reconstructions/${reconstructionId}/calibrate`,
+      payload,
+      { timeout: 30000 },
+    )
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Failed to apply physical scale calibration.')
+  }
+}
