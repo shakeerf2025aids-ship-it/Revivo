@@ -17,8 +17,12 @@ def build_bracket_geometry_spec(assumptions: SingleViewAssumptions) -> dict:
         raise ValueError("Flange height must exceed thickness.")
     if base <= 2 * offset + diameter:
         raise ValueError("Base length must exceed two edge offsets plus the mounting-hole diameter.")
-    if width <= diameter or height <= diameter:
-        raise ValueError("Mounting-hole diameter must be smaller than bracket width and flange height.")
+    if width <= diameter:
+        raise ValueError("Mounting-hole diameter must be smaller than bracket width.")
+    # Upright hole is centered at 62% of the usable flange height, so its
+    # top-side clearance is the limiting edge condition (38% of usable height).
+    if diameter >= 0.76 * (height - thickness):
+        raise ValueError("Mounting-hole diameter leaves insufficient edge clearance on the upright flange.")
     return {
         "base_length": base,
         "flange_height": height,
