@@ -56,9 +56,12 @@ def _segment_intersects_triangle(
 
 def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
     """
-    Detect non-adjacent intersecting triangles via AABB sweep + Möller-Trumbore edge-triangle tests.
+    Screen triangle self-intersections using a sweep-and-prune AABB broad phase
+    and Möller-Trumbore edge/triangle tests.
 
-    Returns (pair_count, explanation). Returns (None, reason) if face count exceeds threshold.
+    This is a conservative screening check, not a complete coplanar triangle
+    intersection implementation. Shared-vertex candidate pairs are counted and
+    reported as inconclusive rather than silently treated as clean.
     """
     face_count = int(len(mesh.faces))
     if face_count < 2:
@@ -66,7 +69,8 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
     if face_count > MAX_SELF_INTERSECTION_FACES:
         return (
             None,
-            f"Skipped exact non-adjacent triangle intersection check ({face_count} faces exceeds {MAX_SELF_INTERSECTION_FACES}-face CPU limit).",
+            f"Skipped triangle intersection screening ({face_count} faces exceeds "
+            f"{MAX_SELF_INTERSECTION_FACES}-face CPU limit).",
         )
 
     verts = np.asarray(mesh.vertices, dtype=np.float64)
@@ -75,19 +79,17 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
     tri_min = np.min(tris, axis=1)
     tri_max = np.max(tris, axis=1)
 
-    # Sweep along the axis with the widest overall extent. This avoids allocating
-    # multiple face_count x face_count boolean matrices.
     axis_extent = np.ptp(np.concatenate([tri_min, tri_max], axis=0), axis=0)
     sweep_axis = int(np.argmax(axis_extent))
     order = np.argsort(tri_min[:, sweep_axis], kind="mergesort")
     sorted_min = tri_min[order, sweep_axis]
     intersection_count = 0
     candidate_count = 0
+    shared_vertex_candidates = 0
 
     for order_pos, i_raw in enumerate(order):
         i = int(i_raw)
-        max_on_axis = tri_max[i, sweep_axis]
-        stop_pos = int(np.searchsorted(sorted_min, max_on_axis, side="right"))
+        stop_pos = int(np.searchsorted(sorted_min, tri_max[i, sweep_axis], side="right"))
         candidates = order[order_pos + 1 : stop_pos]
         if len(candidates) == 0:
             continue
@@ -100,44 +102,49 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
         for j_raw in candidates[overlaps]:
             j = int(j_raw)
             candidate_count += 1
-        fi = faces[i]
-        fj = faces[j]
-        # Skip faces sharing any vertex (adjacent edge/corner neighbors)
-        if (
-            fi[0] == fj[0] or fi[0] == fj[1] or fi[0] == fj[2]
-            or fi[1] == fj[0] or fi[1] == fj[1] or fi[1] == fj[2]
-            or fi[2] == fj[0] or fi[2] == fj[1] or fi[2] == fj[2]
-        ):
-            continue
+            fi = faces[i]
+            fj = faces[j]
+            if np.intersect1d(fi, fj, assume_unique=False).size:
+                shared_vertex_candidates += 1
+                continue
 
-        a1, b1, c1 = tris[i]
-        a2, b2, c2 = tris[j]
-        if (
-            _segment_intersects_triangle(a1, b1, a2, b2, c2)
-            or _segment_intersects_triangle(b1, c1, a2, b2, c2)
-            or _segment_intersects_triangle(c1, a1, a2, b2, c2)
-            or _segment_intersects_triangle(a2, b2, a1, b1, c1)
-            or _segment_intersects_triangle(b2, c2, a1, b1, c1)
-            or _segment_intersects_triangle(c2, a2, a1, b1, c1)
-        ):
-            intersection_count += 1
-            if intersection_count >= 50:
-                return (
-                    intersection_count,
-                    "Stopped after detecting >= 50 non-adjacent self-intersecting triangle pairs.",
-                )
+            a1, b1, c1 = tris[i]
+            a2, b2, c2 = tris[j]
+            if (
+                _segment_intersects_triangle(a1, b1, a2, b2, c2)
+                or _segment_intersects_triangle(b1, c1, a2, b2, c2)
+                or _segment_intersects_triangle(c1, a1, a2, b2, c2)
+                or _segment_intersects_triangle(a2, b2, a1, b1, c1)
+                or _segment_intersects_triangle(b2, c2, a1, b1, c1)
+                or _segment_intersects_triangle(c2, a2, a1, b1, c1)
+            ):
+                intersection_count += 1
+                if intersection_count >= 50:
+                    return (
+                        intersection_count,
+                        "Stopped after detecting >= 50 non-adjacent self-intersecting triangle pairs.",
+                    )
 
-    if intersection_count == 0 and candidate_count > 0:
+    if intersection_count > 0:
         return (
-            0,
-            "LIMITED_CHECK: No edge-triangle intersections detected among "
-            f"{candidate_count} overlapping AABB pair(s). Coplanar overlaps are not tested, "
-            "and triangle pairs sharing a vertex are excluded; treat this result as inconclusive.",
+            intersection_count,
+            f"Detected {intersection_count} non-adjacent self-intersecting triangle pair(s) "
+            f"among {candidate_count} AABB candidate pair(s).",
         )
-    return intersection_count, (
-        f"No non-adjacent self-intersections detected; no overlapping AABB pairs among {face_count} faces."
-        if intersection_count == 0
-        else f"Detected {intersection_count} non-adjacent self-intersecting triangle pair(s) among {candidate_count} AABB candidate pair(s)."
+    if candidate_count == 0:
+        return 0, f"No overlapping triangle AABBs found among {face_count} faces."
+    limitations = []
+    if shared_vertex_candidates:
+        limitations.append(
+            f"{shared_vertex_candidates} candidate pair(s) shared one or more vertices and were not tested"
+        )
+    if candidate_count > shared_vertex_candidates:
+        limitations.append("coplanar overlap and other edge/triangle predicate limitations remain")
+    return (
+        0,
+        "LIMITED_CHECK: No tested edge/triangle intersections were detected, but "
+        + "; ".join(limitations)
+        + "; treat this result as inconclusive.",
     )
 
 
