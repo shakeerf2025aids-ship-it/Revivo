@@ -53,7 +53,7 @@ function buildGeometry(preview) {
   lineGeometry.setAttribute('position', new Float32BufferAttribute(edgePositions, 3))
   const pointGeometry = new BufferGeometry()
   pointGeometry.setAttribute('position', new Float32BufferAttribute(normalized.flat(), 3))
-  return { normalized, surfaceGeometry, lineGeometry, pointGeometry, boundaryFaceCount: boundaryFaces.length }
+  return { normalized, surfaceGeometry, lineGeometry, pointGeometry, boundaryFaces, boundaryFaceCount: boundaryFaces.length }
 }
 
 function MeshScene({ preview, selectedLoad, selectedSupport, onNodeClick }) {
@@ -87,7 +87,19 @@ function MeshScene({ preview, selectedLoad, selectedSupport, onNodeClick }) {
     <>
       <ambientLight intensity={1.1} />
       <directionalLight position={[4, 5, 6]} intensity={1.4} />
-      <mesh geometry={geometry.surfaceGeometry}>
+      <mesh geometry={geometry.surfaceGeometry} onClick={(event) => {
+        event.stopPropagation()
+        const face = geometry.boundaryFaces[event.faceIndex]
+        if (!face) return
+        const nearest = face.map((index) => {
+          const point = geometry.normalized[index]
+          const dx = event.point.x - point[0]
+          const dy = event.point.y - point[1]
+          const dz = event.point.z - point[2]
+          return { index, distance: dx * dx + dy * dy + dz * dz }
+        }).sort((a, b) => a.distance - b.distance)[0]
+        if (nearest) onNodeClick(preview.node_ids[nearest.index])
+      }}>
         <meshStandardMaterial color="#58717d" roughness={0.82} metalness={0.12} side={2} />
       </mesh>
       <lineSegments geometry={geometry.lineGeometry}>
