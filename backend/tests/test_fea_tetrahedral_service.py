@@ -226,7 +226,7 @@ $Elements
 $EndElements
 """
 
-    def _run_service(self, subprocess_side_effect):
+    def _run_service(self, subprocess_side_effect, preexisting_output=False):
         from types import SimpleNamespace
 
         temp = tempfile.TemporaryDirectory()
@@ -245,6 +245,8 @@ $EndElements
             resolved_executable="gmsh",
         )
         audit = Mock(status="SURFACE_MESH_AUDITED", warnings=[])
+        if preexisting_output:
+            (mesh_dir / "fea_volume_mesh.msh").write_text("stale mesh", encoding="utf-8")
         patches = [
             patch("app.services.fea_tetrahedral_service.probe_gmsh", return_value=capability),
             patch("app.services.fea_tetrahedral_service.reconstruction_manager.get_job", return_value=job),
@@ -294,3 +296,24 @@ $EndElements
         result, _ = self._run_service(fake_run)
         self.assertEqual(result.status, "NOT_READY")
         self.assertIn("timed out", result.blockers[0])
+
+
+    def test_service_rejects_success_exit_with_malformed_msh2(self):
+        def fake_run(command, **kwargs):
+            output = Path(command[command.index("-o") + 1])
+            output.write_text("not an MSH2 file", encoding="utf-8")
+            return Mock(returncode=0, stdout="done", stderr="")
+
+        result, _ = self._run_service(fake_run)
+        self.assertEqual(result.status, "NOT_READY")
+        self.assertIn("failed validation", result.blockers[0])
+
+    def test_service_removes_stale_output_before_invoking_gmsh(self):
+        def fake_run(command, **kwargs):
+            output = Path(command[command.index("-o") + 1])
+            self.assertFalse(output.exists(), "stale mesh must be removed before Gmsh starts")
+            return Mock(returncode=2, stdout="", stderr="Gmsh failed")
+
+        result, _ = self._run_service(fake_run, preexisting_output=True)
+        self.assertEqual(result.status, "NOT_READY")
+        self.assertIn("Gmsh failed", result.blockers[0])
