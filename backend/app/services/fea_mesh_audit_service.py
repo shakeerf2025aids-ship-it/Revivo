@@ -1,4 +1,6 @@
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components as sparse_connected_components
 
 from app.core.config import Settings
 from app.schemas.fea import FEASurfaceMeshAuditResponse
@@ -19,7 +21,19 @@ def audit_cad_surface_mesh(
     mesh = load_mesh(stl_path)
 
     degenerate = int(np.count_nonzero(mesh.area_faces <= 1e-12))
-    components = len(mesh.split(only_watertight=False))
+    face_adjacency = mesh.face_adjacency
+    if len(mesh.faces) == 0:
+        components = 0
+    elif len(face_adjacency) == 0:
+        components = len(mesh.faces)
+    else:
+        rows = np.concatenate((face_adjacency[:, 0], face_adjacency[:, 1]))
+        cols = np.concatenate((face_adjacency[:, 1], face_adjacency[:, 0]))
+        adjacency = coo_matrix(
+            (np.ones(len(rows), dtype=np.uint8), (rows, cols)),
+            shape=(len(mesh.faces), len(mesh.faces)),
+        ).tocsr()
+        components = int(sparse_connected_components(adjacency, directed=False, return_labels=False))
     watertight = bool(mesh.is_watertight)
     winding = bool(mesh.is_winding_consistent)
     valid_volume = bool(mesh.is_volume)
