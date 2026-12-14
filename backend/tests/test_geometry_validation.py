@@ -18,7 +18,7 @@ from app.schemas.reconstruction import (
     EngineeringValidationReport,
     ReconstructionResponse,
 )
-from app.services.geometry_validation_service import detect_self_intersections, validate_reconstruction_geometry
+from app.services.geometry_validation_service import _segment_intersects_triangle, detect_self_intersections, validate_reconstruction_geometry
 from app.services.report_service import generate_validation_pdf_bytes
 
 
@@ -363,6 +363,26 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         self.assertIn("LIMITED_CHECK", details)
         self.assertIn("shared one or more vertices", details)
         self.assertIn("inconclusive", details)
+
+
+    def test_segment_triangle_predicate_is_stable_across_coordinate_scales(self) -> None:
+        # Segment pierces the interior of a triangle at every tested scale.
+        for scale in (1e-6, 1.0, 1e6):
+            with self.subTest(scale=scale):
+                a = np.asarray([0.0, 0.0, 0.0]) * scale
+                b = np.asarray([2.0, 0.0, 0.0]) * scale
+                c = np.asarray([0.0, 2.0, 0.0]) * scale
+                p = np.asarray([0.5, 0.5, -1.0]) * scale
+                q = np.asarray([0.5, 0.5, 1.0]) * scale
+                self.assertTrue(_segment_intersects_triangle(p, q, a, b, c))
+
+    def test_segment_triangle_predicate_rejects_parallel_segment(self) -> None:
+        a = np.asarray([0.0, 0.0, 0.0])
+        b = np.asarray([2.0, 0.0, 0.0])
+        c = np.asarray([0.0, 2.0, 0.0])
+        p = np.asarray([0.2, 0.2, 1.0])
+        q = np.asarray([1.2, 0.2, 1.0])
+        self.assertFalse(_segment_intersects_triangle(p, q, a, b, c))
 
 
 if __name__ == "__main__":
