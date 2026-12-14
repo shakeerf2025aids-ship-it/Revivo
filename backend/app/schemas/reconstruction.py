@@ -13,7 +13,17 @@ ModelFormat = Literal["glb", "stl", "ply"]
 ModelUnits = Literal["arbitrary_model_units", "millimeters", "meters"]
 ScaleCalibrationStatus = Literal["uncalibrated", "calibrated"]
 SingleViewProfileType = Literal["l_bracket", "plate", "block"]
-PlyFixtureKind = Literal["point_cloud", "mesh"]
+PlyFixtureKind = Literal["point_cloud", "mesh", "dense_point_cloud"]
+MultiViewTarget = Literal["sparse_only", "dense_point_cloud", "dense_and_mesh"]
+SurfaceMeshMethod = Literal["auto", "scipy_alpha_shape", "colmap_poisson"]
+ReconstructionArtifactKind = Literal[
+    "approx_mesh",
+    "sparse_point_cloud",
+    "dense_point_cloud_raw",
+    "dense_point_cloud_filtered",
+    "surface_mesh",
+    "synthetic_fixture",
+]
 
 
 class SingleViewAssumptions(BaseModel):
@@ -25,6 +35,25 @@ class SingleViewAssumptions(BaseModel):
     width_units: float = Field(default=0.9, gt=0.1, le=20.0)
     thickness_units: float = Field(default=0.14, gt=0.02, le=5.0)
     calibrated_base_length_mm: float | None = Field(default=None, gt=1.0, le=5000.0)
+
+
+class MultiViewOptions(BaseModel):
+    """Execution options for multi-view sparse, dense, and surface-mesh pipelines."""
+
+    target: MultiViewTarget = "sparse_only"
+    enable_outlier_filtering: bool = True
+    outlier_std_ratio: float = Field(default=2.5, ge=0.5, le=10.0)
+    downsample_voxel_size: float | None = Field(default=None, gt=0.0, le=10.0)
+    surface_method: SurfaceMeshMethod = "auto"
+
+
+class SurfaceMeshRequest(BaseModel):
+    """Request parameters for filtering and meshing an existing point cloud reconstruction."""
+
+    enable_outlier_filtering: bool = True
+    outlier_std_ratio: float = Field(default=2.5, ge=0.5, le=10.0)
+    downsample_voxel_size: float | None = Field(default=None, gt=0.0, le=10.0)
+    surface_method: SurfaceMeshMethod = "scipy_alpha_shape"
 
 
 class BoundingBox3D(BaseModel):
@@ -61,6 +90,59 @@ class MeshCleanupReport(BaseModel):
     is_valid_volume: bool = False
 
 
+class ProcessingStageRecord(BaseModel):
+    stage: str = Field(..., min_length=1)
+    status: Literal["completed", "failed", "skipped"]
+    duration_seconds: float | None = Field(default=None, ge=0.0)
+    exit_code: int | None = None
+    command_excerpt: str | None = None
+    error: str | None = None
+
+
+class ArtifactSummary(BaseModel):
+    artifact_kind: ReconstructionArtifactKind
+    label: str
+    geometry_type: Literal["point_cloud", "triangle_mesh"]
+    model_format: ModelFormat
+    available_formats: list[ModelFormat] = Field(default_factory=list)
+    download_url: str
+    vertex_count: int | None = Field(default=None, ge=0)
+    face_count: int | None = Field(default=None, ge=0)
+    point_count: int | None = Field(default=None, ge=0)
+    bounding_box: BoundingBox3D | None = None
+    model_units: ModelUnits = "arbitrary_model_units"
+    scale_calibration_status: ScaleCalibrationStatus = "uncalibrated"
+    is_source_preserved: bool = False
+    notes: list[str] = Field(default_factory=list)
+
+
+class PointCloudProcessingReport(BaseModel):
+    raw_point_count: int = Field(..., ge=0)
+    valid_point_count: int = Field(..., ge=0)
+    removed_invalid_points: int = Field(default=0, ge=0)
+    removed_outlier_points: int = Field(default=0, ge=0)
+    downsampled_point_count: int = Field(..., ge=0)
+    filter_method: str
+    downsample_voxel_size: float | None = Field(default=None, gt=0.0)
+    source_preserved: bool = True
+
+
+class SurfaceMeshReport(BaseModel):
+    method: str
+    attempted: bool = True
+    succeeded: bool = False
+    vertex_count: int | None = Field(default=None, ge=0)
+    face_count: int | None = Field(default=None, ge=0)
+    valid_normals: bool = False
+    consistent_winding: bool = False
+    connected_components: int | None = Field(default=None, ge=0)
+    is_watertight: bool = False
+    is_valid_volume: bool = False
+    processing_time_seconds: float | None = Field(default=None, ge=0.0)
+    failure_reason: str | None = None
+    limitations: list[str] = Field(default_factory=list)
+
+
 class GeometryMetadataResponse(BaseModel):
     reconstruction_id: str
     model_format: ModelFormat | None = None
@@ -82,11 +164,14 @@ class GeometryMetadataResponse(BaseModel):
 class ReconstructionCapabilities(BaseModel):
     trimesh_available: bool
     open3d_available: bool
+    scipy_surface_meshing_available: bool = True
     colmap_available: bool
     colmap_executable_configured: str | None = None
     colmap_version: str | None = None
     colmap_error: str | None = None
+    colmap_cpu_only_default: bool = True
     supported_export_formats: list[ModelFormat] = Field(default_factory=list)
+    supported_surface_methods: list[SurfaceMeshMethod] = Field(default_factory=list)
 
 
 class IntermediateCleanupResponse(BaseModel):
@@ -111,6 +196,13 @@ class ReconstructionResponse(BaseModel):
     model_units: ModelUnits = "arbitrary_model_units"
     scale_calibration_status: ScaleCalibrationStatus = "uncalibrated"
     reconstruction_method: str
+    reconstruction_stage: Literal[
+        "single_image_approx",
+        "sparse_point_cloud",
+        "dense_point_cloud",
+        "surface_mesh",
+        "synthetic_fixture",
+    ] = "sparse_point_cloud"
     quality_assessment: str | None = None
     confidence_score: float | None = Field(default=None, ge=0.0, le=1.0)
     geometry_metadata: GeometryMetadataResponse | None = None
@@ -118,6 +210,10 @@ class ReconstructionResponse(BaseModel):
     known_limitations: list[str] = Field(default_factory=list)
     processing_errors: list[str] = Field(default_factory=list)
     colmap_diagnostics: list[str] = Field(default_factory=list)
+    stages: list[ProcessingStageRecord] = Field(default_factory=list)
+    artifacts: list[ArtifactSummary] = Field(default_factory=list)
+    point_cloud_report: PointCloudProcessingReport | None = None
+    surface_mesh_report: SurfaceMeshReport | None = None
     intermediate_artifacts_retained: bool = False
     editable_assumptions: SingleViewAssumptions | None = None
     capabilities: ReconstructionCapabilities | None = None

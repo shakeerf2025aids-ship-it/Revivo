@@ -28,6 +28,7 @@ Implement one milestone at a time and verify it before continuing.
    - Mode A: Single-image parameterized visual approximation (GLB/STL export, editable assumptions, optional user-supplied mm calibration). *(Completed)*
    - PLY point-cloud and mesh preview + synthetic viewer test fixtures. *(Completed)*
    - Mode B: Multi-view COLMAP sparse SfM integration (Windows `.bat`/`.cmd`/`.exe` launcher support, execution probe, stage timeouts, registered-image validation, sparse PLY output, intermediate artifact cleanup). *(Code & mocked tests completed; real-photo validation requires approved host COLMAP installation)*
+   - Phase 5.4 Dense MVS, Point-Cloud Filtering & Surface Mesh Generation: `image_undistorter` -> `patch_match_stereo` -> `stereo_fusion` stage orchestration (preserving unmodified source PLY), invalid/outlier filtering & voxel downsampling, CPU SciPy 3D Delaunay alpha-shape surface meshing + optional COLMAP `poisson_mesher`, topology/normal/component/watertightness validation, and separate sparse/dense/mesh UI inspection. *(Code, SciPy meshing & mocked COLMAP tests verified; real-photo COLMAP MVS execution requires approved host COLMAP installation with GPU/CUDA stereo support where applicable)*
 8. Implement mounting-bracket redesign recommendations. *(Deferred)*
 9. Implement parameterized OpenSCAD generation. *(Deferred)*
 10. Implement CAD execution and solid STL export. *(Deferred)*

@@ -40,3 +40,20 @@ export function formatRegisteredViewsSummary(reconstruction) {
   }
   return 'Not reported'
 }
+
+export function classifyArtifactBadge(artifactKind) {
+  switch (artifactKind) {
+    case 'sparse_point_cloud':
+      return 'sparse_cloud'
+    case 'dense_point_cloud_raw':
+      return 'dense_raw'
+    case 'dense_point_cloud_filtered':
+      return 'dense_filtered'
+    case 'surface_mesh':
+      return 'surface_mesh'
+    case 'synthetic_fixture':
+      return 'synthetic_fixture'
+    default:
+      return 'approx_mesh'
+  }
+}

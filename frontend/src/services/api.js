@@ -108,7 +108,7 @@ export async function getReconstructionCapabilities() {
   }
 }
 
-export async function createReconstruction({ mode, files, assumptions }) {
+export async function createReconstruction({ mode, files, assumptions, multiviewOptions }) {
   const formData = new FormData()
   formData.append('mode', mode)
 
@@ -128,6 +128,23 @@ export async function createReconstruction({ mode, files, assumptions }) {
       String(assumptions.calibrated_base_length_mm).trim() !== ''
     ) {
       formData.append('calibrated_base_length_mm', String(assumptions.calibrated_base_length_mm))
+    }
+  } else if (mode === 'multi_view_photogrammetry' && multiviewOptions) {
+    formData.append('multiview_target', multiviewOptions.target || 'sparse_only')
+    formData.append('enable_outlier_filtering', String(Boolean(multiviewOptions.enable_outlier_filtering)))
+    if (multiviewOptions.outlier_std_ratio) {
+      formData.append('outlier_std_ratio', String(multiviewOptions.outlier_std_ratio))
+    }
+    if (
+      multiviewOptions.downsample_voxel_size !== null &&
+      multiviewOptions.downsample_voxel_size !== undefined &&
+      String(multiviewOptions.downsample_voxel_size).trim() !== '' &&
+      Number(multiviewOptions.downsample_voxel_size) > 0
+    ) {
+      formData.append('downsample_voxel_size', String(multiviewOptions.downsample_voxel_size))
+    }
+    if (multiviewOptions.surface_method) {
+      formData.append('surface_method', multiviewOptions.surface_method)
     }
   }
 
@@ -187,5 +204,18 @@ export async function cleanupReconstructionIntermediates(reconstructionId) {
     return response.data
   } catch (error) {
     throw extractApiError(error, 'Failed to clean up intermediate reconstruction artifacts.')
+  }
+}
+
+export async function generateSurfaceMesh(reconstructionId, options) {
+  try {
+    const response = await api.post(
+      `/api/reconstructions/${reconstructionId}/surface-mesh`,
+      options,
+      { timeout: 60000 },
+    )
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Failed to generate surface mesh from point cloud.')
   }
 }

@@ -143,20 +143,27 @@ def get_colmap_version(settings: Settings | None = None) -> str | None:
 
 
 def get_geometry_capabilities(settings: Settings | None = None) -> ReconstructionCapabilities:
-    probe = probe_colmap_executable(settings)
+    active = settings or get_settings()
+    probe = probe_colmap_executable(active)
+    surface_methods: list[str] = ["auto", "scipy_alpha_shape"]
+    if probe.operational:
+        surface_methods.append("colmap_poisson")
     return ReconstructionCapabilities(
         trimesh_available=True,
         open3d_available=is_open3d_available(),
+        scipy_surface_meshing_available=True,
         colmap_available=probe.operational,
         colmap_executable_configured=probe.configured_executable,
         colmap_version=probe.version if probe.operational else None,
         colmap_error=probe.error,
+        colmap_cpu_only_default=not active.colmap_use_gpu,
         supported_export_formats=["glb", "stl", "ply"],
+        supported_surface_methods=surface_methods,
     )
 
 
 def create_synthetic_ply_fixture(
-    kind: Literal["point_cloud", "mesh"],
+    kind: Literal["point_cloud", "mesh", "dense_point_cloud"],
 ) -> tuple[bytes, trimesh.PointCloud | trimesh.Trimesh]:
     """
     Create a deterministic synthetic PLY fixture for viewer and geometry-pipeline testing.
@@ -177,6 +184,23 @@ def create_synthetic_ply_fixture(
         raw = geom.export(file_type="ply")
         ply_bytes = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
         return ply_bytes, geom
+
+    if kind == "dense_point_cloud":
+        base = trimesh.creation.box(
+            extents=[1.6, 0.16, 0.9],
+            transform=trimesh.transformations.translation_matrix([0.0, 0.08, 0.0]),
+        )
+        upright = trimesh.creation.box(
+            extents=[1.6, 0.84, 0.16],
+            transform=trimesh.transformations.translation_matrix([0.0, 0.58, -0.37]),
+        )
+        solid = trimesh.util.concatenate([base, upright])
+        solid.merge_vertices()
+        sampled, _ = trimesh.sample.sample_surface_even(solid, count=750, seed=42)
+        cloud = trimesh.PointCloud(np.asarray(sampled, dtype=np.float64))
+        raw = cloud.export(file_type="ply")
+        ply_bytes = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
+        return ply_bytes, cloud
 
     # Deterministic L-profile 3D point cloud fixture (72 points across base and upright surfaces).
     xs = np.linspace(-0.8, 0.8, 6)
@@ -246,6 +270,40 @@ def load_mesh(mesh_path: Path) -> trimesh.Trimesh:
     return mesh
 
 
+def load_raw_point_cloud(point_cloud_path: Path) -> trimesh.PointCloud:
+    """
+    Load a point cloud from disk without rejecting NaN/Inf vertices yet,
+    so invalid-point cleanup can count and remove corrupted rows cleanly.
+    """
+    if not point_cloud_path.is_file():
+        raise GeometryProcessingError(
+            f"Point cloud file not found: {point_cloud_path.name}",
+            status_code=404,
+            code="point_cloud_not_found",
+        )
+    try:
+        loaded = trimesh.load(point_cloud_path, process=False)
+    except Exception as exc:
+        raise GeometryProcessingError(
+            f"Unable to load point cloud '{point_cloud_path.name}': {exc}",
+            code="point_cloud_load_failed",
+        ) from exc
+
+    if isinstance(loaded, trimesh.PointCloud):
+        cloud = loaded
+    elif isinstance(loaded, trimesh.Trimesh):
+        cloud = trimesh.PointCloud(vertices=loaded.vertices)
+    else:
+        raise GeometryProcessingError(
+            "Loaded file could not be interpreted as a point cloud.",
+            code="invalid_point_cloud",
+        )
+
+    if cloud.vertices is None or len(cloud.vertices) == 0:
+        raise GeometryProcessingError("Loaded point cloud is empty.", code="empty_point_cloud")
+    return cloud
+
+
 def load_point_cloud(point_cloud_path: Path) -> trimesh.PointCloud:
     """Load and validate a point cloud (via Open3D when available, else Trimesh)."""
     if not point_cloud_path.is_file():
@@ -309,7 +367,12 @@ def cleanup_mesh(mesh: trimesh.Trimesh) -> tuple[trimesh.Trimesh, MeshCleanupRep
 
     cleaned.merge_vertices()
     cleaned.remove_unreferenced_vertices()
-    cleaned.fix_normals()
+    try:
+        cleaned.fix_normals()
+    except ModuleNotFoundError:
+        # trimesh.repair.fix_winding falls back to networkx when winding is inconsistent;
+        # avoid crashing if optional networkx is absent and report honest winding/normals separately.
+        pass
 
     validate_geometry(cleaned)
 

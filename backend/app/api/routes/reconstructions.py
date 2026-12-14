@@ -17,12 +17,17 @@ from app.schemas.reconstruction import (
     GeometryMetadataResponse,
     IntermediateCleanupResponse,
     ModelFormat,
+    MultiViewOptions,
+    MultiViewTarget,
     PlyFixtureKind,
+    ReconstructionArtifactKind,
     ReconstructionCapabilities,
     ReconstructionMode,
     ReconstructionResponse,
     SingleViewAssumptions,
     SingleViewProfileType,
+    SurfaceMeshMethod,
+    SurfaceMeshRequest,
 )
 from app.services.mesh_service import (
     build_geometry_metadata,
@@ -88,9 +93,15 @@ async def create_reconstruction(
     width_units: float = Form(default=0.9),
     thickness_units: float = Form(default=0.14),
     calibrated_base_length_mm: float | None = Form(default=None),
+    multiview_target: MultiViewTarget = Form(default="sparse_only"),
+    enable_outlier_filtering: bool = Form(default=True),
+    outlier_std_ratio: float = Form(default=2.5),
+    downsample_voxel_size: float | None = Form(default=None),
+    surface_method: SurfaceMeshMethod = Form(default="auto"),
     settings: Settings = Depends(get_settings),
 ) -> ReconstructionResponse:
     assumptions: SingleViewAssumptions | None = None
+    multiview_options: MultiViewOptions | None = None
     if mode == "single_image_approx":
         try:
             assumptions = SingleViewAssumptions(
@@ -107,6 +118,23 @@ async def create_reconstruction(
                 detail={
                     "code": "invalid_assumptions",
                     "message": "Assumed single-image dimensions are out of valid bounds.",
+                },
+            ) from exc
+    elif mode == "multi_view_photogrammetry":
+        try:
+            multiview_options = MultiViewOptions(
+                target=multiview_target,
+                enable_outlier_filtering=enable_outlier_filtering,
+                outlier_std_ratio=outlier_std_ratio,
+                downsample_voxel_size=downsample_voxel_size,
+                surface_method=surface_method,
+            )
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_multiview_options",
+                    "message": "Multi-view dense/meshing options are out of valid bounds.",
                 },
             ) from exc
 
@@ -133,6 +161,7 @@ async def create_reconstruction(
         source_images=source_images,
         settings=settings,
         assumptions=assumptions,
+        multiview_options=multiview_options,
     )
 
     background_tasks.add_task(
@@ -144,6 +173,7 @@ async def create_reconstruction(
         source_images=source_images,
         settings=settings,
         assumptions=assumptions,
+        multiview_options=multiview_options,
     )
     return queued
 
@@ -180,6 +210,7 @@ def get_reconstruction_geometry(
 def download_reconstruction_model(
     reconstruction_id: str,
     format: ModelFormat | None = Query(default=None),
+    artifact: ReconstructionArtifactKind | None = Query(default=None),
     settings: Settings = Depends(get_settings),
 ) -> FileResponse:
     try:
@@ -187,6 +218,7 @@ def download_reconstruction_model(
             reconstruction_id=reconstruction_id,
             requested_format=format,
             settings=settings,
+            requested_artifact=artifact,
         )
     except ReconstructionJobError as exc:
         raise HTTPException(
@@ -199,6 +231,26 @@ def download_reconstruction_model(
         media_type=MEDIA_TYPES[resolved_format],
         filename=f"rivivo_{reconstruction_id[:8]}.{resolved_format}",
     )
+
+
+@router.post("/{reconstruction_id}/surface-mesh", response_model=ReconstructionResponse)
+async def generate_reconstruction_surface_mesh(
+    reconstruction_id: str,
+    request: SurfaceMeshRequest,
+    settings: Settings = Depends(get_settings),
+) -> ReconstructionResponse:
+    try:
+        return await run_in_threadpool(
+            reconstruction_manager.generate_surface_mesh_for_job,
+            reconstruction_id=reconstruction_id,
+            request=request,
+            settings=settings,
+        )
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
 
 
 @router.patch("/{reconstruction_id}/assumptions", response_model=ReconstructionResponse)

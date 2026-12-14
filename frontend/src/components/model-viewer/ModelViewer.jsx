@@ -239,25 +239,34 @@ export default function ModelViewer({
   const [view, setView] = useState('isometric')
   const [loadStatus, setLoadStatus] = useState({ loading: false, error: '', parsedStats: null })
 
+  const activeArtifact = !redesigned ? reconstruction?.selected_artifact || null : null
+  const hasArtifactUrl = Boolean(activeArtifact?.download_url)
+
   const hasCompletedRecon =
     !redesigned &&
     reconstruction?.status === 'completed' &&
     Boolean(reconstruction?.model_file_url || reconstruction?.local_blob_url)
 
-  const hasReconstructedGlb =
-    hasCompletedRecon && reconstruction?.available_formats?.includes('glb')
-  const hasReconstructedPly =
-    hasCompletedRecon && !hasReconstructedGlb && reconstruction?.available_formats?.includes('ply')
+  const hasActiveModel = hasArtifactUrl || hasCompletedRecon
+
+  const hasReconstructedGlb = hasArtifactUrl
+    ? activeArtifact.model_format === 'glb'
+    : hasCompletedRecon && reconstruction?.available_formats?.includes('glb')
+  const hasReconstructedPly = hasArtifactUrl
+    ? activeArtifact.model_format === 'ply'
+    : hasCompletedRecon && !hasReconstructedGlb && reconstruction?.available_formats?.includes('ply')
 
   const isSyntheticFixture = Boolean(reconstruction?.is_synthetic_test_fixture)
   const isLocalPlyPreview = reconstruction?.mode === 'local_ply_preview'
 
-  const modelUrl = hasReconstructedGlb
-    ? getApiUrl(`/api/reconstructions/${reconstruction.reconstruction_id}/model?format=glb`)
-    : hasReconstructedPly
-      ? reconstruction?.local_blob_url ||
-        getApiUrl(`/api/reconstructions/${reconstruction.reconstruction_id}/model?format=ply`)
-      : ''
+  const modelUrl = hasArtifactUrl
+    ? getApiUrl(activeArtifact.download_url)
+    : hasReconstructedGlb
+      ? getApiUrl(`/api/reconstructions/${reconstruction.reconstruction_id}/model?format=glb`)
+      : hasReconstructedPly
+        ? reconstruction?.local_blob_url ||
+          getApiUrl(`/api/reconstructions/${reconstruction.reconstruction_id}/model?format=ply`)
+        : ''
 
   function resetCamera() {
     controlsRef.current?.reset()
@@ -291,30 +300,45 @@ export default function ModelViewer({
   }, [resetKey, modelUrl])
 
   useEffect(() => {
-    if (!hasCompletedRecon) {
+    if (!hasActiveModel) {
       setLoadStatus({ loading: false, error: '', parsedStats: null })
     }
-  }, [hasCompletedRecon])
+  }, [hasActiveModel])
 
-  const subtitle = hasReconstructedGlb
-    ? `Approximate mesh · ${reconstruction.scale_calibration_status}`
-    : hasReconstructedPly
-      ? isLocalPlyPreview
-        ? 'Local PLY preview · uncalibrated'
-        : isSyntheticFixture
-          ? 'Synthetic test PLY · not a product'
-          : `Sparse point cloud · ${reconstruction.scale_calibration_status}`
-      : 'Illustrative · not to scale'
+  const activeKind = activeArtifact?.artifact_kind || reconstruction?.reconstruction_stage
+  const subtitle = !hasActiveModel
+    ? 'Illustrative · not to scale'
+    : isLocalPlyPreview
+      ? 'Local PLY preview · uncalibrated'
+      : isSyntheticFixture
+        ? activeKind === 'surface_mesh'
+          ? 'Synthetic fixture mesh · not a product'
+          : 'Synthetic test PLY · not a product'
+        : activeKind === 'surface_mesh'
+          ? `Surface mesh · ${reconstruction.scale_calibration_status}`
+          : activeKind === 'dense_point_cloud_raw'
+            ? `Dense fused cloud (raw) · ${reconstruction.scale_calibration_status}`
+            : activeKind === 'dense_point_cloud_filtered'
+              ? `Dense cloud (filtered) · ${reconstruction.scale_calibration_status}`
+              : activeKind === 'sparse_point_cloud' || reconstruction?.mode === 'multi_view_photogrammetry'
+                ? `Sparse point cloud · ${reconstruction.scale_calibration_status}`
+                : `Approximate mesh · ${reconstruction.scale_calibration_status}`
 
-  const caption = hasReconstructedGlb
-    ? `RECONSTRUCTED MESH · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
-    : hasReconstructedPly
-      ? isLocalPlyPreview
-        ? `LOCAL PLY PREVIEW · UNCALIBRATED${loadStatus.parsedStats ? ` · ${loadStatus.parsedStats.vertexCount} VERTS / ${loadStatus.parsedStats.faceCount} FACES` : ''}`
-        : isSyntheticFixture
-          ? 'SYNTHETIC TEST GEOMETRY · PLY · NOT A RECONSTRUCTED PRODUCT'
-          : `RECONSTRUCTED POINT CLOUD · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
-      : `${redesigned ? 'AI REDESIGNED DESIGN' : 'ORIGINAL DESIGN'} · SAMPLE MODEL`
+  const caption = !hasActiveModel
+    ? `${redesigned ? 'AI REDESIGNED DESIGN' : 'ORIGINAL DESIGN'} · SAMPLE MODEL`
+    : isLocalPlyPreview
+      ? `LOCAL PLY PREVIEW · UNCALIBRATED${loadStatus.parsedStats ? ` · ${loadStatus.parsedStats.vertexCount} VERTS / ${loadStatus.parsedStats.faceCount} FACES` : ''}`
+      : isSyntheticFixture
+        ? activeKind === 'surface_mesh'
+          ? 'SYNTHETIC TEST FIXTURE · SURFACE MESH · NOT A PRODUCT'
+          : 'SYNTHETIC TEST GEOMETRY · PLY · NOT A RECONSTRUCTED PRODUCT'
+        : activeKind === 'surface_mesh'
+          ? `RECONSTRUCTED SURFACE MESH · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
+          : activeKind === 'dense_point_cloud_raw' || activeKind === 'dense_point_cloud_filtered'
+            ? `DENSE POINT CLOUD · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
+            : activeKind === 'sparse_point_cloud' || reconstruction?.mode === 'multi_view_photogrammetry'
+              ? `SPARSE POINT CLOUD · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
+              : `RECONSTRUCTED MESH · ${reconstruction.model_units.toUpperCase()} · ${reconstruction.scale_calibration_status.toUpperCase()}`
 
   return (
     <section

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 import {
   MAX_FILE_SIZE,
+  classifyArtifactBadge,
   formatRegisteredViewsSummary,
   formatTuple,
   getExtension,
@@ -46,9 +47,14 @@ test('formatTuple and formatRegisteredViewsSummary preserve honest values withou
     formatRegisteredViewsSummary({ source_image_count: 6, registered_image_count: null }),
     'Not reported',
   )
+  assert.equal(classifyArtifactBadge('sparse_point_cloud'), 'sparse_cloud')
+  assert.equal(classifyArtifactBadge('dense_point_cloud_raw'), 'dense_raw')
+  assert.equal(classifyArtifactBadge('dense_point_cloud_filtered'), 'dense_filtered')
+  assert.equal(classifyArtifactBadge('surface_mesh'), 'surface_mesh')
+  assert.equal(classifyArtifactBadge('synthetic_fixture'), 'synthetic_fixture')
 })
 
-test('ReconstructionSection wires real backend multi-view endpoints and required metadata fields', () => {
+test('ReconstructionSection wires real backend multi-view, dense filtering, and surface mesh endpoints', () => {
   const sectionSrc = readFileSync(
     path.join(frontendRoot, 'src/components/workspace/ReconstructionSection.jsx'),
     'utf8',
@@ -57,10 +63,15 @@ test('ReconstructionSection wires real backend multi-view endpoints and required
 
   assert.match(apiSrc, /\/api\/reconstructions\/capabilities/)
   assert.match(apiSrc, /\/api\/reconstructions\/\$\{reconstructionId\}\/intermediates/)
+  assert.match(apiSrc, /\/api\/reconstructions\/\$\{reconstructionId\}\/surface-mesh/)
   assert.match(apiSrc, /\/api\/reconstructions\/fixtures\/ply/)
   assert.match(sectionSrc, /Source Images/)
   assert.match(sectionSrc, /Registered Images/)
   assert.match(sectionSrc, /Scale Calibration/)
   assert.match(sectionSrc, /synthetic_test_fixture/)
   assert.match(sectionSrc, /Clean Intermediates/)
+  assert.match(sectionSrc, /Sparse \/ Dense \/ Mesh Artifacts/)
+  assert.match(sectionSrc, /Point Cloud Processing/)
+  assert.match(sectionSrc, /Surface Mesh Validation/)
+  assert.match(sectionSrc, /Load Synthetic Dense Cloud/)
 })

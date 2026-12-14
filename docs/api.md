@@ -38,6 +38,9 @@ Reports actual runtime geometry and photogrammetry capabilities without pretendi
 - `colmap_version`: string or `null`
 - `colmap_error`: string diagnostic when `colmap_available` is `false`
 - `supported_export_formats`: `["glb", "stl", "ply"]`
+- `scipy_surface_meshing_available`: boolean
+- `colmap_cpu_only_default`: boolean
+- `supported_surface_methods`: `["auto", "scipy_alpha_shape"]` (plus `"colmap_poisson"` when COLMAP is operational)
 
 ### `POST /api/reconstructions`
 Creates an asynchronous reconstruction job (`202 Accepted`).
@@ -49,21 +52,30 @@ Creates an asynchronous reconstruction job (`202 Accepted`).
   - `profile_type`: `"l_bracket"` | `"plate"` | `"block"`
   - `base_length_units`, `flange_height_units`, `width_units`, `thickness_units` (positive floats)
   - `calibrated_base_length_mm` (optional positive float > 0; converts `model_units` to `millimeters` and sets `scale_calibration_status` to `"calibrated"`)
+- **Mode B form fields (Phase 5.4)**:
+  - `multiview_target`: `"sparse_only"` (default) | `"dense_point_cloud"` | `"dense_and_mesh"`
+  - `enable_outlier_filtering`: boolean (default `true`)
+  - `outlier_std_ratio`: float (0.5–10.0, default `2.5`)
+  - `downsample_voxel_size`: optional positive float (model units)
+  - `surface_method`: `"auto"` | `"scipy_alpha_shape"` | `"colmap_poisson"`
 
 ### `GET /api/reconstructions/{reconstruction_id}`
-Returns job status (`queued`, `processing`, `completed`, `failed`), `source_image_count`, `registered_image_count` (when reported by COLMAP `images.txt`/`images.bin`), `model_file_url`, `available_formats`, `bounding_box`, `model_units`, `scale_calibration_status`, `processing_errors`, `colmap_diagnostics`, `intermediate_artifacts_retained`, and explicit safety flags (`manufacturing_ready: false`, `is_parametric_cad: false`, `structural_safety_verified: false`).
+Returns job status (`queued`, `processing`, `completed`, `failed`), `reconstruction_stage`, `source_image_count`, `registered_image_count`, `stages` (per-stage status, exit code, execution duration), `artifacts` (separate sparse cloud, unmodified raw dense cloud, filtered cloud, surface mesh), `point_cloud_report`, `surface_mesh_report` (valid normals, consistent winding, connected components, watertightness), `colmap_diagnostics`, `intermediate_artifacts_retained`, and explicit safety flags (`manufacturing_ready: false`, `is_parametric_cad: false`, `structural_safety_verified: false`).
 
 ### `GET /api/reconstructions/{reconstruction_id}/geometry`
 Returns `GeometryMetadataResponse` (`vertex_count`, `face_count`, `point_count`, `bounding_box`, `mesh_dimensions`, `model_units`, `scale_calibration_status`, separated `measured_values`, `estimated_values`, `assumed_values`, and `cleanup_report`). Returns `409` while running or `422` if failed.
 
-### `GET /api/reconstructions/{reconstruction_id}/model?format=glb|stl|ply`
-Streams the generated GLB/STL mesh (Mode A) or sparse PLY point cloud / fixture (Mode B / synthetic fixture).
+### `GET /api/reconstructions/{reconstruction_id}/model?format=glb|stl|ply&artifact=...`
+Streams the requested artifact (`sparse_point_cloud`, `dense_point_cloud_raw`, `dense_point_cloud_filtered`, `surface_mesh`, `approx_mesh`, `synthetic_fixture`) or the primary stage output in `glb`, `stl`, or `ply`.
+
+### `POST /api/reconstructions/{reconstruction_id}/surface-mesh`
+Filters and optionally voxel-downsamples an existing completed point-cloud reconstruction (preserving its unmodified source artifact) and generates a validated surface triangle mesh (`scipy_alpha_shape` on CPU or `colmap_poisson`). Returns updated `ReconstructionResponse` with `point_cloud_report`, `surface_mesh_report`, and separate `artifacts`.
 
 ### `PATCH /api/reconstructions/{reconstruction_id}/assumptions`
 Regenerates Mode A approximate geometry using updated `SingleViewAssumptions` JSON.
 
 ### `DELETE /api/reconstructions/{reconstruction_id}/intermediates`
-Removes retained `colmap_work` intermediate artifacts for `reconstruction_id` while preserving the final exported model (`sparse_point_cloud.ply`) and `metadata.json`. Returns `IntermediateCleanupResponse`.
+Removes retained `colmap_work` intermediate artifacts for `reconstruction_id` while preserving final exported clouds, surface meshes, and `metadata.json`. Returns `IntermediateCleanupResponse`.
 
-### `POST /api/reconstructions/fixtures/ply?kind=point_cloud|mesh`
-Generates a labeled synthetic PLY test fixture (`is_synthetic_test_fixture: true`) to verify PLY browser rendering independently of COLMAP. Not reconstructed product geometry.
+### `POST /api/reconstructions/fixtures/ply?kind=point_cloud|mesh|dense_point_cloud`
+Generates a labeled synthetic PLY test fixture (`is_synthetic_test_fixture: true`) to verify PLY browser rendering and CPU point-cloud-to-surface-mesh processing independently of COLMAP. Not reconstructed product geometry.
