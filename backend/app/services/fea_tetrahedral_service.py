@@ -82,8 +82,6 @@ def generate_tetrahedral_mesh(
         reconstruction_id=reconstruction_id,
         model_units="arbitrary_model_units",
         source_scale_calibrated=False,
-        blockers=[],
-        warnings=[],
     )
     if not capability.available:
         return FEATetrahedralMeshResponse(
