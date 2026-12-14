@@ -121,7 +121,7 @@ class FEASolverServiceTests(unittest.TestCase):
         self.assertTrue(any("material properties" in b for b in res.blockers))
         self.assertTrue(any("tetrahedral mesh" in b for b in res.blockers))
 
-    def test_returns_not_available_when_prerequisites_pass_but_calculix_missing(self):
+    def test_solver_remains_not_ready_until_explicit_boundary_regions_are_mapped(self):
         self._prepare_validated_tet_mesh()
         missing_caps = FEACapabilitiesResponse(
             freecad=SolverCapability(available=False, error="not installed"),
@@ -136,13 +136,13 @@ class FEASolverServiceTests(unittest.TestCase):
             patch("app.services.fea_solver_service.get_fea_capabilities", return_value=missing_caps),
         ):
             res = run_fea_solver(self.job_id, confirmed_request(), self.settings)
-        self.assertEqual(res.status, "NOT_AVAILABLE")
-        self.assertTrue(res.prerequisites_satisfied)
+        self.assertEqual(res.status, "NOT_READY")
+        self.assertFalse(res.prerequisites_satisfied)
         self.assertFalse(res.solver_run)
         self.assertFalse(res.structural_safety_verified)
-        self.assertIn("ccx missing", res.blockers[0])
+        self.assertTrue(any("Explicit load and support regions" in b for b in res.blockers))
 
-    def test_executes_mocked_calculix_and_parses_results_without_claiming_safety(self):
+    def test_confirmed_descriptions_do_not_bypass_region_mapping_gate_or_start_solver(self):
         self._prepare_validated_tet_mesh()
         ok_caps = FEACapabilitiesResponse(
             freecad=SolverCapability(available=False, error="not installed"),
@@ -175,19 +175,19 @@ class FEASolverServiceTests(unittest.TestCase):
             patch("app.services.fea_solver_service.reconstruction_manager.get_job", return_value=self.job),
             patch("app.services.fea_solver_service.reconstruction_manager._job_dir", return_value=self.job_dir),
             patch("app.services.fea_tetrahedral_service.reconstruction_manager._job_dir", return_value=self.job_dir),
-            patch("app.services.fea_solver_service.get_fea_capabilities", return_value=ok_caps),
-            patch("app.services.fea_solver_service.subprocess.run", side_effect=fake_ccx),
+            patch("app.services.fea_solver_service.get_fea_capabilities", return_value=ok_caps) as get_caps,
+            patch("app.services.fea_solver_service.subprocess.run", side_effect=fake_ccx) as run_solver,
         ):
             res = run_fea_solver(self.job_id, confirmed_request(), self.settings)
 
-        self.assertEqual(res.status, "SOLVED")
-        self.assertTrue(res.prerequisites_satisfied)
-        self.assertTrue(res.solver_run)
+        self.assertEqual(res.status, "NOT_READY")
+        self.assertFalse(res.prerequisites_satisfied)
+        self.assertFalse(res.solver_run)
         self.assertFalse(res.structural_safety_verified)
         self.assertFalse(res.manufacturing_ready)
-        self.assertAlmostEqual(res.max_displacement_mm, 0.045016, places=5)
-        self.assertGreater(res.max_von_mises_stress_mpa, 15.0)
-        self.assertEqual(res.input_deck_file, "fea_solve.inp")
+        self.assertTrue(any("Explicit load and support regions" in b for b in res.blockers))
+        get_caps.assert_not_called()
+        run_solver.assert_not_called()
 
     def test_solve_endpoint_respects_prerequisites(self):
         app.dependency_overrides[get_settings] = lambda: self.settings
