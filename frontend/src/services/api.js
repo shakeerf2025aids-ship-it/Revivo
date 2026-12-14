@@ -385,3 +385,13 @@ export async function saveFEARegionSelection(reconstructionId, payload) {
     throw extractApiError(error, 'Unable to save FEA region selection.')
   }
 }
+
+
+export async function getFEAMeshPreview(reconstructionId) {
+  try {
+    const response = await api.get(`/api/fea/mesh-preview/${reconstructionId}`, { timeout: 60000 })
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Unable to load the validated tetrahedral mesh preview.')
+  }
+}
