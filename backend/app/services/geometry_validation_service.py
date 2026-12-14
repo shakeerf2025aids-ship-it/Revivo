@@ -59,14 +59,74 @@ def _segment_intersects_triangle(
     return eps < t < (1.0 - eps)
 
 
+def _coplanar_triangles_overlap(
+    tri_a: np.ndarray,
+    tri_b: np.ndarray,
+) -> bool | None:
+    """Return strict-area overlap for coplanar triangles, or None when non-coplanar."""
+    normal_a = np.cross(tri_a[1] - tri_a[0], tri_a[2] - tri_a[0])
+    normal_b = np.cross(tri_b[1] - tri_b[0], tri_b[2] - tri_b[0])
+    norm_a = float(np.linalg.norm(normal_a))
+    norm_b = float(np.linalg.norm(normal_b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return None
+
+    unit_a = normal_a / norm_a
+    unit_b = normal_b / norm_b
+    scale = max(
+        float(np.max(np.ptp(np.vstack([tri_a, tri_b]), axis=0))),
+        np.finfo(np.float64).tiny,
+    )
+    distance_tol = 64.0 * np.finfo(np.float64).eps * scale
+    angular_tol = 64.0 * np.finfo(np.float64).eps
+    if float(np.linalg.norm(np.cross(unit_a, unit_b))) > angular_tol:
+        return None
+    if abs(float(np.dot(tri_b[0] - tri_a[0], unit_a))) > distance_tol:
+        return None
+
+    drop_axis = int(np.argmax(np.abs(unit_a)))
+    a2 = np.delete(tri_a, drop_axis, axis=1)
+    b2 = np.delete(tri_b, drop_axis, axis=1)
+    area_tol = 128.0 * np.finfo(np.float64).eps * scale * scale
+
+    def orient(p: np.ndarray, q: np.ndarray, r: np.ndarray) -> float:
+        return float((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]))
+
+    def strictly_inside(point: np.ndarray, triangle: np.ndarray) -> bool:
+        values = [
+            orient(triangle[0], triangle[1], point),
+            orient(triangle[1], triangle[2], point),
+            orient(triangle[2], triangle[0], point),
+        ]
+        return all(value > area_tol for value in values) or all(value < -area_tol for value in values)
+
+    def proper_cross(a: np.ndarray, b: np.ndarray, c: np.ndarray, d: np.ndarray) -> bool:
+        o1, o2 = orient(a, b, c), orient(a, b, d)
+        o3, o4 = orient(c, d, a), orient(c, d, b)
+        return (
+            ((o1 > area_tol and o2 < -area_tol) or (o1 < -area_tol and o2 > area_tol))
+            and ((o3 > area_tol and o4 < -area_tol) or (o3 < -area_tol and o4 > area_tol))
+        )
+
+    if any(strictly_inside(point, b2) for point in a2) or any(
+        strictly_inside(point, a2) for point in b2
+    ):
+        return True
+    for i in range(3):
+        for j in range(3):
+            if proper_cross(a2[i], a2[(i + 1) % 3], b2[j], b2[(j + 1) % 3]):
+                return True
+    return False
+
+
 def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
     """
     Screen triangle self-intersections using a sweep-and-prune AABB broad phase
     and Möller-Trumbore edge/triangle tests.
 
-    This is a conservative screening check, not a complete coplanar triangle
-    intersection implementation. Shared-vertex candidate pairs are counted and
-    reported as inconclusive rather than silently treated as clean.
+    This is a conservative screening check with a projected coplanar-overlap
+    test. Shared-vertex candidate pairs are counted and reported as inconclusive
+    rather than silently treated as clean.
     """
     face_count = int(len(mesh.faces))
     if face_count < 2:
@@ -113,15 +173,21 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
                 shared_vertex_candidates += 1
                 continue
 
-            a1, b1, c1 = tris[i]
-            a2, b2, c2 = tris[j]
-            if (
-                _segment_intersects_triangle(a1, b1, a2, b2, c2)
-                or _segment_intersects_triangle(b1, c1, a2, b2, c2)
-                or _segment_intersects_triangle(c1, a1, a2, b2, c2)
-                or _segment_intersects_triangle(a2, b2, a1, b1, c1)
-                or _segment_intersects_triangle(b2, c2, a1, b1, c1)
-                or _segment_intersects_triangle(c2, a2, a1, b1, c1)
+            tri_a = tris[i]
+            tri_b = tris[j]
+            coplanar_overlap = _coplanar_triangles_overlap(tri_a, tri_b)
+            a1, b1, c1 = tri_a
+            a2, b2, c2 = tri_b
+            if coplanar_overlap is True or (
+                coplanar_overlap is None
+                and (
+                    _segment_intersects_triangle(a1, b1, a2, b2, c2)
+                    or _segment_intersects_triangle(b1, c1, a2, b2, c2)
+                    or _segment_intersects_triangle(c1, a1, a2, b2, c2)
+                    or _segment_intersects_triangle(a2, b2, a1, b1, c1)
+                    or _segment_intersects_triangle(b2, c2, a1, b1, c1)
+                    or _segment_intersects_triangle(c2, a2, a1, b1, c1)
+                )
             ):
                 intersection_count += 1
                 if intersection_count >= 50:
