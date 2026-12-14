@@ -180,3 +180,12 @@ export async function createPlyTestFixture(kind = 'point_cloud') {
     throw extractApiError(error, 'Failed to create synthetic PLY test fixture.')
   }
 }
+
+export async function cleanupReconstructionIntermediates(reconstructionId) {
+  try {
+    const response = await api.delete(`/api/reconstructions/${reconstructionId}/intermediates`)
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Failed to clean up intermediate reconstruction artifacts.')
+  }
+}

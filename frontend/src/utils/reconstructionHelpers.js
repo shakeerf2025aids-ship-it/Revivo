@@ -1,0 +1,42 @@
+export const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png'])
+export const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png'])
+export const MAX_FILE_SIZE = 10 * 1024 * 1024
+
+export function getExtension(fileName = '') {
+  return String(fileName).split('.').pop()?.toLowerCase() ?? ''
+}
+
+export function validateImageFile(file) {
+  if (!file) return 'No image file provided.'
+  const ext = getExtension(file.name)
+  if (!IMAGE_EXTENSIONS.has(ext)) {
+    return `${file.name}: Unsupported extension. Only JPG, JPEG, and PNG images are accepted.`
+  }
+  if (file.type && !ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) {
+    return `${file.name}: Unsupported MIME type. Upload a valid JPEG or PNG file.`
+  }
+  if (file.size === 0) {
+    return `${file.name}: Image file is empty.`
+  }
+  if (file.size > MAX_FILE_SIZE) {
+    return `${file.name}: Image exceeds the 10 MB size limit.`
+  }
+  return ''
+}
+
+export function formatTuple(values) {
+  if (!Array.isArray(values) || values.length !== 3) return '—'
+  return values.map((v) => Number(v).toFixed(3)).join(' × ')
+}
+
+export function formatRegisteredViewsSummary(reconstruction) {
+  if (!reconstruction) return '—'
+  const sourceCount = reconstruction.source_image_count ?? reconstruction.source_images?.length ?? '—'
+  if (
+    reconstruction.registered_image_count !== null &&
+    reconstruction.registered_image_count !== undefined
+  ) {
+    return `${reconstruction.registered_image_count} / ${sourceCount}`
+  }
+  return 'Not reported'
+}
