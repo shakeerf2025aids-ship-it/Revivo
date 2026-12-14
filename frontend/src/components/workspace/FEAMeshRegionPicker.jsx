@@ -1,0 +1,215 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Canvas } from '@react-three/fiber'
+import { OrbitControls } from '@react-three/drei'
+import { BufferGeometry, Float32BufferAttribute } from 'three'
+import { getFEAMeshPreview, getFEARegionSelection, saveFEARegionSelection } from '../../services/api'
+import StatusBadge from '../common/StatusBadge'
+
+function buildGeometry(preview) {
+  const source = preview.coordinates
+  if (!Array.isArray(source) || source.length !== preview.node_ids.length || source.length < 4) {
+    throw new Error('Mesh preview has inconsistent node coordinates and IDs.')
+  }
+  const points = source.map((p) => p.map(Number))
+  if (points.some((p) => p.length !== 3 || p.some((v) => !Number.isFinite(v)))) {
+    throw new Error('Mesh preview contains invalid coordinates.')
+  }
+  const min = [0, 1, 2].map((axis) => Math.min(...points.map((p) => p[axis])))
+  const max = [0, 1, 2].map((axis) => Math.max(...points.map((p) => p[axis])))
+  const center = min.map((v, axis) => (v + max[axis]) / 2)
+  const span = Math.max(...min.map((v, axis) => max[axis] - v), 1e-9)
+  const normalized = points.map((p) => p.map((v, axis) => ((v - center[axis]) / span) * 3))
+  const idToIndex = new Map(preview.node_ids.map((id, index) => [id, index]))
+  const positions = []
+  const edges = new Set()
+  for (const tet of preview.tetrahedra) {
+    if (!Array.isArray(tet) || tet.length !== 4 || tet.some((id) => !idToIndex.has(id))) {
+      throw new Error('Mesh preview contains invalid tetrahedral connectivity.')
+    }
+    const idx = tet.map((id) => idToIndex.get(id))
+    for (const [a, b] of [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]) {
+      const key = idx[a] < idx[b] ? `${idx[a]}:${idx[b]}` : `${idx[b]}:${idx[a]}`
+      if (!edges.has(key)) {
+        edges.add(key)
+        positions.push(...normalized[idx[a]], ...normalized[idx[b]])
+      }
+    }
+  }
+  const lineGeometry = new BufferGeometry()
+  lineGeometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  const pointGeometry = new BufferGeometry()
+  pointGeometry.setAttribute('position', new Float32BufferAttribute(normalized.flat(), 3))
+  return { normalized, lineGeometry, pointGeometry }
+}
+
+function MeshScene({ preview, selectedLoad, selectedSupport, onNodeClick }) {
+  const geometry = useMemo(() => buildGeometry(preview), [preview])
+  const loadPositions = useMemo(() => [...selectedLoad].map((id) => geometry.normalized[preview.node_ids.indexOf(id)]).filter(Boolean).flat(), [geometry, preview.node_ids, selectedLoad])
+  const supportPositions = useMemo(() => [...selectedSupport].map((id) => geometry.normalized[preview.node_ids.indexOf(id)]).filter(Boolean).flat(), [geometry, preview.node_ids, selectedSupport])
+  const loadGeometry = useMemo(() => {
+    const g = new BufferGeometry()
+    g.setAttribute('position', new Float32BufferAttribute(loadPositions, 3))
+    return g
+  }, [loadPositions])
+  const supportGeometry = useMemo(() => {
+    const g = new BufferGeometry()
+    g.setAttribute('position', new Float32BufferAttribute(supportPositions, 3))
+    return g
+  }, [supportPositions])
+
+  useEffect(() => () => {
+    geometry.lineGeometry.dispose()
+    geometry.pointGeometry.dispose()
+    loadGeometry.dispose()
+    supportGeometry.dispose()
+  }, [geometry, loadGeometry, supportGeometry])
+
+  return (
+    <>
+      <ambientLight intensity={1.1} />
+      <directionalLight position={[4, 5, 6]} intensity={1.4} />
+      <lineSegments geometry={geometry.lineGeometry}>
+        <lineBasicMaterial color="#8da5b1" transparent opacity={0.8} />
+      </lineSegments>
+      <points geometry={geometry.pointGeometry} onPointerDown={(event) => {
+        event.stopPropagation()
+        if (Number.isInteger(event.index)) onNodeClick(preview.node_ids[event.index])
+      }}>
+        <pointsMaterial color="#d7e4e8" size={0.055} sizeAttenuation depthWrite={false} />
+      </points>
+      <points geometry={loadGeometry}>
+        <pointsMaterial color="#ff9d43" size={0.13} sizeAttenuation depthWrite={false} />
+      </points>
+      <points geometry={supportGeometry}>
+        <pointsMaterial color="#36d6a0" size={0.13} sizeAttenuation depthWrite={false} />
+      </points>
+      <OrbitControls makeDefault enableDamping />
+    </>
+  )
+}
+
+export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNotice }) {
+  const [preview, setPreview] = useState(null)
+  const [mode, setMode] = useState('load')
+  const [loadIds, setLoadIds] = useState([])
+  const [supportIds, setSupportIds] = useState([])
+  const [saved, setSaved] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const loadPreview = useCallback(async () => {
+    if (!reconstructionId) return
+    setBusy(true)
+    setError('')
+    try {
+      const data = await getFEAMeshPreview(reconstructionId)
+      if (data.msh_sha256 !== readiness?.msh_sha256 || data.source_stl_sha256 !== readiness?.source_stl_sha256) {
+        throw new Error('Mesh preview identity differs from the current readiness report. Refresh readiness and mesh.')
+      }
+      setPreview(data)
+      try {
+        const existing = await getFEARegionSelection(reconstructionId)
+        if (existing.msh_sha256 === data.msh_sha256 && existing.source_stl_sha256 === data.source_stl_sha256) {
+          setLoadIds(existing.load_node_ids)
+          setSupportIds(existing.support_node_ids)
+          setSaved(existing)
+        } else {
+          setLoadIds([])
+          setSupportIds([])
+          setSaved(null)
+        }
+      } catch {
+        setLoadIds([])
+        setSupportIds([])
+        setSaved(null)
+      }
+    } catch (err) {
+      setError(err.message || 'Unable to load validated mesh.')
+      setPreview(null)
+    } finally {
+      setBusy(false)
+    }
+  }, [reconstructionId, readiness?.msh_sha256, readiness?.source_stl_sha256])
+
+  useEffect(() => {
+    setPreview(null)
+    setLoadIds([])
+    setSupportIds([])
+    setSaved(null)
+    loadPreview()
+  }, [loadPreview])
+
+  function selectNode(id) {
+    if (!Number.isSafeInteger(id) || id <= 0) return
+    if (mode === 'load') {
+      setLoadIds((current) => current.includes(id) ? current.filter((v) => v !== id) : [...current, id])
+      setSupportIds((current) => current.filter((v) => v !== id))
+    } else {
+      setSupportIds((current) => current.includes(id) ? current.filter((v) => v !== id) : [...current, id])
+      setLoadIds((current) => current.filter((v) => v !== id))
+    }
+    setSaved(null)
+  }
+
+  async function saveSelection() {
+    if (!preview || !loadIds.length || !supportIds.length) {
+      setError('Select at least one load node and one support node.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const result = await saveFEARegionSelection(reconstructionId, {
+        msh_sha256: preview.msh_sha256,
+        source_stl_sha256: preview.source_stl_sha256,
+        load_node_ids: loadIds,
+        support_node_ids: supportIds,
+      })
+      setSaved(result)
+      onNotice?.('Mesh node regions saved against the current validated mesh. Solver remains blocked for engineering review.')
+    } catch (err) {
+      setError(err.message || 'Unable to save mesh node regions.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const canLoad = readiness?.tetrahedral_mesh_validation_status === 'VALIDATED' && Boolean(readiness?.msh_sha256 && readiness?.source_stl_sha256)
+  return (
+    <div className="ws-subblock ws-fea-region-editor">
+      <div className="ws-subblock-head">
+        <strong>3D Mesh Region Selection</strong>
+        <StatusBadge tone={saved ? 'saved' : 'pending'}>{saved ? 'SAVED' : 'UNSAVED'}</StatusBadge>
+      </div>
+      <p className="ws-muted-note">Click mesh nodes to assign them to the active region. Orange = load, green = support. Rotate and zoom to inspect the mesh. Node selection identifies mesh points only, not physical faces or verified load distributions.</p>
+      {!canLoad && <p className="ws-validation-error">A currently validated tetrahedral mesh and matching source STL identity are required.</p>}
+      {canLoad && (
+        <>
+          <div className="ws-export-row">
+            <button type="button" className={mode === 'load' ? 'ws-primary-button' : 'ws-subtle-button'} onClick={() => setMode('load')}>Select Load Nodes ({loadIds.length})</button>
+            <button type="button" className={mode === 'support' ? 'ws-primary-button' : 'ws-subtle-button'} onClick={() => setMode('support')}>Select Support Nodes ({supportIds.length})</button>
+            <button type="button" className="ws-subtle-button" onClick={loadPreview} disabled={busy}>Reload Mesh</button>
+          </div>
+          {busy && <p className="ws-muted-note">Loading or saving mesh data…</p>}
+          {preview && (
+            <>
+              <div className="ws-fea-mesh-canvas" aria-label="Interactive tetrahedral mesh node selector">
+                <Canvas camera={{ position: [3.5, 2.8, 4], fov: 45 }} dpr={[1, 1.5]}>
+                  <color attach="background" args={['#071116']} />
+                  <MeshScene preview={preview} selectedLoad={new Set(loadIds)} selectedSupport={new Set(supportIds)} onNodeClick={selectNode} />
+                </Canvas>
+              </div>
+              <p className="ws-muted-note">Nodes: {preview.node_ids.length.toLocaleString()} · Tetrahedra: {preview.tetrahedra.length.toLocaleString()} · Units: {preview.model_units} · Active tool: {mode === 'load' ? 'Load nodes' : 'Support nodes'}</p>
+              <div className="ws-export-row">
+                <button type="button" className="ws-primary-button" onClick={saveSelection} disabled={busy || !loadIds.length || !supportIds.length}>Save Mesh Regions</button>
+                <button type="button" className="ws-subtle-button" onClick={() => { setLoadIds([]); setSupportIds([]); setSaved(null) }} disabled={busy}>Clear Selection</button>
+              </div>
+              {saved && <p className="ws-muted-note" role="status">Saved {saved.load_node_ids.length} load node(s) and {saved.support_node_ids.length} support node(s). Solver remains blocked pending engineering review.</p>}
+            </>
+          )}
+        </>
+      )}
+      {error && <p className="ws-validation-error" role="alert">{error}</p>}
+    </div>
+  )
+}
