@@ -134,6 +134,8 @@ class FEATetrahedralMeshResponse(BaseModel):
     mesher: Literal["gmsh"] = "gmsh"
     mesher_version: str | None = None
     mesh_file: str | None = None
+    mesh_node_ids_file: str | None = None
+    mesh_node_ids_sha256: str | None = None
     node_count: int = 0
     tetrahedron_count: int = 0
     inverted_or_degenerate_count: int = 0
