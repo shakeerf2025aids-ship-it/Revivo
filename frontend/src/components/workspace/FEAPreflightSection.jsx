@@ -21,7 +21,7 @@ import {
   deriveFeaReadinessUiState,
   getFeaStatusTone,
 } from '../../utils/reconstructionHelpers'
-import StatusBadge from '../common/StatusBadge'
+import StatusBadge from '../common/StatusBadge'\nimport FEAMeshRegionPicker from './FEAMeshRegionPicker'
 
 const EMPTY = {
   material_name: '',
@@ -394,38 +394,7 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
           </div>
 
 
-          <div className="ws-subblock ws-fea-region-editor">
-            <div className="ws-subblock-head">
-              <strong>Explicit Mesh Region Mapping</strong>
-              <StatusBadge tone={regionSelection ? 'saved' : 'pending'}>{regionSelection ? 'SAVED' : 'NOT MAPPED'}</StatusBadge>
-            </div>
-            <p className="ws-muted-note">
-              Enter original Gmsh node IDs from a trusted mesh inspection workflow. This is a manual node-set editor, not a graphical 3D face picker. Do not guess IDs.
-            </p>
-            <label className="ws-fea-field">
-              <span>Load region node IDs</span>
-              <textarea value={loadNodeText} onChange={(event) => setLoadNodeText(event.target.value)} placeholder="Example: 120, 124, 128" rows={3} />
-            </label>
-            <label className="ws-fea-field">
-              <span>Support region node IDs</span>
-              <textarea value={supportNodeText} onChange={(event) => setSupportNodeText(event.target.value)} placeholder="Example: 10, 14, 18" rows={3} />
-            </label>
-            <p className="ws-muted-note">
-              Mesh identity: {readiness?.msh_sha256 ? readiness.msh_sha256.slice(0, 16) + '…' : 'Unavailable'} · Source STL: {readiness?.source_stl_sha256 ? readiness.source_stl_sha256.slice(0, 16) + '…' : 'Unavailable'}
-            </p>
-            <div className="ws-export-row">
-              <button className="ws-primary-button" disabled={regionBusy || readiness?.tetrahedral_mesh_validation_status !== 'VALIDATED' || !readiness?.msh_sha256 || !readiness?.source_stl_sha256} onClick={handleSaveRegions} type="button">
-                {regionBusy ? <LoaderCircle className="ws-spin" size={14} /> : null} Save Node Regions
-              </button>
-              <button className="ws-subtle-button" disabled={regionBusy} onClick={handleReloadRegions} type="button">Reload Saved Regions</button>
-            </div>
-            {regionSelection && (
-              <p className="ws-muted-note" role="status">
-                Saved {regionSelection.load_node_ids.length} load node(s) and {regionSelection.support_node_ids.length} support node(s). Solver remains blocked until the physical meaning of these regions is independently reviewed.
-              </p>
-            )}
-          </div>
-\n          {surfaceAudit && (
+          <FEAMeshRegionPicker reconstructionId={reconstruction?.reconstruction_id} readiness={readiness} onNotice={onNotice} />\n\n          {surfaceAudit && (
             <p className="ws-muted-note" style={{ marginTop: 6 }}>
               Surface Audit: <strong>{surfaceAudit.status}</strong> ({surfaceAudit.face_count} faces, watertight: {surfaceAudit.watertight ? 'Yes' : 'No'})
             </p>
