@@ -80,17 +80,15 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
     axis_extent = np.ptp(np.concatenate([tri_min, tri_max], axis=0), axis=0)
     sweep_axis = int(np.argmax(axis_extent))
     order = np.argsort(tri_min[:, sweep_axis], kind="mergesort")
+    sorted_min = tri_min[order, sweep_axis]
     intersection_count = 0
     candidate_count = 0
 
     for order_pos, i_raw in enumerate(order):
         i = int(i_raw)
         max_on_axis = tri_max[i, sweep_axis]
-        later = order[order_pos + 1 :]
-        if len(later) == 0:
-            continue
-        stop = int(np.searchsorted(tri_min[later, sweep_axis], max_on_axis, side="right"))
-        candidates = later[:stop]
+        stop_pos = int(np.searchsorted(sorted_min, max_on_axis, side="right"))
+        candidates = order[order_pos + 1 : stop_pos]
         if len(candidates) == 0:
             continue
         other_axes = [axis for axis in range(3) if axis != sweep_axis]
