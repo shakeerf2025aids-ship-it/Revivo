@@ -241,3 +241,18 @@ class FEARegionSelectionResponse(BaseModel):
     selection_version: int = 1
     solver_enabled: Literal[False] = False
     structural_safety_verified: Literal[False] = False
+
+
+class FEAMeshPreviewResponse(BaseModel):
+    """Bounded preview of the exact validated tetrahedral mesh; IDs remain original Gmsh IDs."""
+
+    reconstruction_id: str
+    msh_sha256: str
+    source_stl_sha256: str
+    model_units: str
+    node_ids: list[int]
+    coordinates: list[list[float]]
+    tetrahedra: list[list[int]]
+    truncated: Literal[False] = False
+    solver_run: Literal[False] = False
+    structural_safety_verified: Literal[False] = False
