@@ -338,3 +338,17 @@ test('FEA mesh picker exposes a pre-save region review with separate IDs and cle
   assert.match(picker, /Clear support/)
   assert.match(picker, /do not establish physically correct boundary conditions/)
 })
+
+
+test('FEA mesh picker validates restored and submitted regions against current mesh IDs', () => {
+  const picker = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/FEAMeshRegionPicker.jsx'),
+    'utf8',
+  )
+  assert.match(picker, /function validateRegionIds/)
+  assert.match(picker, /not present in the current mesh/)
+  assert.match(picker, /duplicate node IDs/)
+  assert.match(picker, /must not contain the same node IDs/)
+  assert.match(picker, /Existing saved regions were not loaded/)
+  assert.match(picker, /const validationError = validateRegionIds\(loadIds, supportIds, preview\)/)
+})
