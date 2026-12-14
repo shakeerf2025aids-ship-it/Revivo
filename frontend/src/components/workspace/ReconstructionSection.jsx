@@ -54,6 +54,8 @@ export default function ReconstructionSection({
     flange_height_units: 1.0,
     width_units: 0.9,
     thickness_units: 0.14,
+    mount_hole_diameter_units: 0.12,
+    mount_hole_edge_offset_units: 0.22,
     calibrated_base_length_mm: '',
   })
   const [suggestedFromAnalysis, setSuggestedFromAnalysis] = useState('')
@@ -315,6 +317,8 @@ export default function ReconstructionSection({
       flange_height_units: Number(assumptions.flange_height_units),
       width_units: Number(assumptions.width_units),
       thickness_units: Number(assumptions.thickness_units),
+      mount_hole_diameter_units: Number(assumptions.mount_hole_diameter_units),
+      mount_hole_edge_offset_units: Number(assumptions.mount_hole_edge_offset_units),
       calibrated_base_length_mm: rawCal ? Number(rawCal) : null,
     }
   }
@@ -688,6 +692,32 @@ export default function ReconstructionSection({
                 step="0.02"
                 type="number"
                 value={assumptions.thickness_units}
+              />
+            </label>
+            <label className="ws-field-row" htmlFor="recon-hole-diameter">
+              <span>Mounting Hole Diameter (units)</span>
+              <input
+                disabled={isSubmitting || assumptions.profile_type !== 'l_bracket'}
+                id="recon-hole-diameter"
+                max="2"
+                min="0.02"
+                onChange={(e) => updateAssumptionField('mount_hole_diameter_units', e.target.value)}
+                step="0.02"
+                type="number"
+                value={assumptions.mount_hole_diameter_units}
+              />
+            </label>
+            <label className="ws-field-row" htmlFor="recon-hole-offset">
+              <span>Hole Edge Offset (units)</span>
+              <input
+                disabled={isSubmitting || assumptions.profile_type !== 'l_bracket'}
+                id="recon-hole-offset"
+                max="5"
+                min="0.02"
+                onChange={(e) => updateAssumptionField('mount_hole_edge_offset_units', e.target.value)}
+                step="0.02"
+                type="number"
+                value={assumptions.mount_hole_edge_offset_units}
               />
             </label>
             <label className="ws-field-row" htmlFor="recon-calibrated-mm">
