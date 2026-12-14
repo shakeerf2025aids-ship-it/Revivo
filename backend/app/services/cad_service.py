@@ -16,8 +16,15 @@ def build_parameterized_bracket_scad(assumptions: SingleViewAssumptions) -> str:
     flange_height = float(assumptions.flange_height_units)
     width = float(assumptions.width_units)
     thickness = float(assumptions.thickness_units)
+    hole_diameter = float(assumptions.mount_hole_diameter_units)
+    hole_offset = float(assumptions.mount_hole_edge_offset_units)
     if flange_height <= thickness:
         raise ValueError("Flange height must exceed thickness.")
+
+    if base_length <= (2 * hole_offset + hole_diameter):
+        raise ValueError("Base length must exceed two edge offsets plus the mounting-hole diameter.")
+    if width <= hole_diameter or flange_height <= hole_diameter:
+        raise ValueError("Mounting-hole diameter must be smaller than bracket width and flange height.")
 
     return "\n".join(
         [
@@ -28,12 +35,21 @@ def build_parameterized_bracket_scad(assumptions: SingleViewAssumptions) -> str:
             f"flange_height = {flange_height:.8g};",
             f"width = {width:.8g};",
             f"thickness = {thickness:.8g};",
+            f"mount_hole_diameter = {hole_diameter:.8g};",
+            f"mount_hole_edge_offset = {hole_offset:.8g};",
             "",
             "module l_bracket() {",
-            "    union() {",
+            "    difference() {",
+            "      union() {",
             "        cube([base_length, thickness, width], center=false);",
             "        translate([0, thickness, 0])",
             "            cube([base_length, flange_height - thickness, thickness], center=false);",
+            "      }",
+            "      // Two through-holes in the base flange (axis Y).",
+            "      for (x = [mount_hole_edge_offset + mount_hole_diameter / 2, base_length - mount_hole_edge_offset - mount_hole_diameter / 2])",
+            "        translate([x, thickness / 2, width / 2]) rotate([90, 0, 0]) cylinder(h = thickness + 1, d = mount_hole_diameter, center = true, $fn = 48);",
+            "      // One through-hole in the upright flange (axis Z).",
+            "      translate([base_length / 2, thickness + (flange_height - thickness) * 0.62, thickness / 2]) cylinder(h = thickness + 1, d = mount_hole_diameter, center = true, $fn = 48);",
             "    }",
             "}",
             "",
