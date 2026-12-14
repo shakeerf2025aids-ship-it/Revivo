@@ -12,7 +12,7 @@ load_dotenv(ENV_FILE_PATH, override=False)
 
 
 class Settings(BaseSettings):
-    app_name: str = "RIVIVO API"
+    app_name: str = "REVIVO API"
     app_version: str = "0.1.0"
     frontend_origins: str = (
         "http://localhost:5173,http://127.0.0.1:5173,"
@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     temp_storage_dir: Path = BACKEND_ROOT / "storage" / "temp"
     uploads_storage_dir: Path = BACKEND_ROOT / "storage" / "uploads"
     models_storage_dir: Path = BACKEND_ROOT / "storage" / "models"
+    # Accept a command on PATH or an explicit path to COLMAP.exe / COLMAP.bat.
+    # On Windows, .bat/.cmd launchers are invoked through COMSPEC by mesh_service.
     colmap_executable: str = "colmap"
 
     model_config = SettingsConfigDict(
