@@ -6,9 +6,11 @@ from app.schemas.fea import (
     FEACapabilitiesResponse,
     FEAPreflightResponse,
     FEASurfaceMeshAuditResponse,
+    FEAVolumeMesherCapabilityResponse,
 )
 from app.services.fea_service import build_fea_preflight, get_fea_capabilities
 from app.services.fea_mesh_audit_service import audit_cad_surface_mesh
+from app.services.fea_volume_mesh_service import probe_gmsh
 from app.services.reconstruction_manager import ReconstructionJobError
 
 router = APIRouter(prefix="/api/fea", tags=["finite-element-analysis"])
@@ -38,3 +40,9 @@ def audit_fea_surface_mesh(
         return audit_cad_surface_mesh(reconstruction_id, settings)
     except ReconstructionJobError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+
+
+@router.get("/volume-mesh/capabilities", response_model=FEAVolumeMesherCapabilityResponse)
+def read_volume_mesher_capabilities() -> FEAVolumeMesherCapabilityResponse:
+    """Report whether an external Gmsh executable is operational; does not generate a mesh."""
+    return probe_gmsh()

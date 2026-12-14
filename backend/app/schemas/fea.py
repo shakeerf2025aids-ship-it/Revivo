@@ -87,3 +87,19 @@ class FEASurfaceMeshAuditResponse(BaseModel):
     solver_run: Literal[False] = False
     structural_safety_verified: Literal[False] = False
     manufacturing_ready: Literal[False] = False
+
+
+class FEAVolumeMesherCapabilityResponse(BaseModel):
+    """Operational Gmsh capability only; availability does not imply a mesh was generated."""
+
+    mesher: Literal["gmsh"] = "gmsh"
+    configured_executable: str
+    resolved_executable: str | None = None
+    available: bool
+    version: str | None = None
+    error: str | None = None
+    tetrahedral_meshing_supported: bool = False
+    mesh_generated: Literal[False] = False
+    solver_run: Literal[False] = False
+    structural_safety_verified: Literal[False] = False
+    manufacturing_ready: Literal[False] = False
