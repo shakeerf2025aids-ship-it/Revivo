@@ -158,6 +158,7 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
     intersection_count = 0
     candidate_count = 0
     shared_vertex_candidates = 0
+    non_coplanar_candidates = 0
 
     for order_pos, i_raw in enumerate(order):
         i = int(i_raw)
@@ -184,6 +185,8 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
             tri_a = tris[i]
             tri_b = tris[j]
             coplanar_overlap = _coplanar_triangles_overlap(tri_a, tri_b)
+            if coplanar_overlap is None:
+                non_coplanar_candidates += 1
             a1, b1, c1 = tri_a
             a2, b2, c2 = tri_b
             if coplanar_overlap is True or (
@@ -218,8 +221,11 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
             f"{shared_vertex_candidates} candidate pair(s) shared indexed vertices and were screened; "
             "near-degenerate shared-feature cases may remain numerically ambiguous"
         )
-    if candidate_count > shared_vertex_candidates:
-        limitations.append("Non-coplanar edge/triangle predicate limitations remain")
+    if non_coplanar_candidates:
+        limitations.append(
+            f"{non_coplanar_candidates} non-coplanar candidate pair(s) were screened with the edge/triangle predicate; "
+            "numerical and boundary-contact limitations remain"
+        )
     return (
         0,
         "LIMITED_CHECK: No tested edge/triangle intersections were detected, but "
