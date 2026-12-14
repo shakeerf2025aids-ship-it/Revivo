@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 from pathlib import Path
 from threading import RLock
 
@@ -58,7 +59,12 @@ def _load_current_identity(reconstruction_id: str, settings: Settings):
         if _sha256(manifest) != report.mesh_node_ids_sha256 or data.get("msh_sha256") != report.msh_sha256:
             raise ValueError("Manifest digest or mesh identity mismatch.")
         node_ids = data["node_ids"]
-        if not isinstance(node_ids, list) or len(node_ids) != report.node_count or len(set(node_ids)) != len(node_ids):
+        if (
+            not isinstance(node_ids, list)
+            or len(node_ids) != report.node_count
+            or any(not isinstance(node_id, int) or isinstance(node_id, bool) or node_id <= 0 for node_id in node_ids)
+            or len(set(node_ids)) != len(node_ids)
+        ):
             raise ValueError("Invalid node identity manifest.")
         allowed = set(node_ids)
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -93,13 +99,23 @@ def save_region_selection(reconstruction_id: str, request: FEARegionSelectionReq
     target = (job_dir / _FILENAME).resolve()
     if target.parent != job_dir:
         raise ReconstructionJobError("Region selection path escaped reconstruction storage.", status_code=400, code="unsafe_selection_path")
-    temporary = job_dir / f"{_FILENAME}.tmp"
     with _LOCK:
+        temporary = None
         try:
-            temporary.write_text(response.model_dump_json(indent=2), encoding="utf-8")
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=job_dir,
+                prefix=f".{_FILENAME}.",
+                suffix=".tmp",
+                delete=False,
+            ) as handle:
+                temporary = Path(handle.name)
+                handle.write(response.model_dump_json(indent=2))
             os.replace(temporary, target)
         finally:
-            temporary.unlink(missing_ok=True)
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
     return response
 
 

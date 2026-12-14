@@ -17,6 +17,13 @@ import {
   getFeaStatusTone,
   validateImageFile,
 } from '../src/utils/reconstructionHelpers.js'
+import {
+  matchesMeshIdentity,
+  matchesSavedSelection,
+  meshRequestIsCurrent,
+  validateMeshNodeIds,
+  validateRegionIds,
+} from '../src/utils/feaMeshSelection.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const frontendRoot = path.resolve(__dirname, '..')
@@ -308,7 +315,7 @@ test('FEA mesh picker ignores stale preview and region responses after mesh iden
   assert.match(picker, /const previewRequestRef = useRef\(0\)/)
   assert.match(picker, /const requestId = \+\+previewRequestRef\.current/)
   assert.match(picker, /if \(!isCurrentRequest\(\)\) return/)
-  assert.match(picker, /return \(\) => \{ previewRequestRef\.current \+= 1 \}/)
+  assert.match(picker, /return \(\) => \{\s*previewRequestRef\.current \+= 1\s*saveRequestRef\.current \+= 1\s*\}/)
 })
 
 
@@ -345,10 +352,61 @@ test('FEA mesh picker validates restored and submitted regions against current m
     path.join(frontendRoot, 'src/components/workspace/FEAMeshRegionPicker.jsx'),
     'utf8',
   )
-  assert.match(picker, /function validateRegionIds/)
-  assert.match(picker, /not present in the current mesh/)
-  assert.match(picker, /duplicate node IDs/)
-  assert.match(picker, /must not contain the same node IDs/)
+  const validation = readFileSync(
+    path.join(frontendRoot, 'src/utils/feaMeshSelection.js'),
+    'utf8',
+  )
+  assert.match(validation, /export function validateRegionIds/)
   assert.match(picker, /Existing saved regions were not loaded/)
   assert.match(picker, /const validationError = validateRegionIds\(loadIds, supportIds, preview\)/)
+  assert.match(validation, /not present in the current mesh/)
+  assert.match(validation, /duplicate node IDs/)
+  assert.match(validation, /must not contain the same node IDs/)
+})
+
+test('FEA mesh identity and region helpers reject stale, unsafe, duplicate, and overlapping node data', () => {
+  const identity = {
+    reconstructionId: 'reconstruction-a',
+    mshSha256: 'a'.repeat(64),
+    sourceStlSha256: 'b'.repeat(64),
+  }
+  const preview = {
+    reconstruction_id: identity.reconstructionId,
+    msh_sha256: identity.mshSha256,
+    source_stl_sha256: identity.sourceStlSha256,
+    node_ids: [10, 30, 50, 90],
+  }
+  assert.equal(matchesMeshIdentity(preview, identity), true)
+  assert.equal(matchesMeshIdentity({ ...preview, reconstruction_id: 'reconstruction-b' }, identity), false)
+  assert.equal(matchesMeshIdentity({ ...preview, msh_sha256: 'c'.repeat(64) }, identity), false)
+  assert.equal(matchesMeshIdentity({ ...preview, source_stl_sha256: 'c'.repeat(64) }, identity), false)
+  assert.equal(validateMeshNodeIds(preview.node_ids), '')
+  assert.match(validateMeshNodeIds([10, 30, 30, 90]), /duplicate/)
+  assert.match(validateMeshNodeIds([10, 30, Number.MAX_SAFE_INTEGER + 1, 90]), /invalid/)
+  assert.match(validateRegionIds([10], [30], preview), /^$/)
+  assert.match(validateRegionIds([], [30], preview), /at least one node/)
+  assert.match(validateRegionIds([999], [30], preview), /not present/)
+  assert.match(validateRegionIds([10, 10], [30], preview), /duplicate/)
+  assert.match(validateRegionIds([10], [10], preview), /same node IDs/)
+  assert.equal(
+    matchesSavedSelection(
+      { ...preview, load_node_ids: [10], support_node_ids: [30] },
+      identity,
+      [10],
+      [30],
+    ),
+    true,
+  )
+  assert.equal(
+    matchesSavedSelection(
+      { ...preview, load_node_ids: [10], support_node_ids: [30] },
+      identity,
+      [30],
+      [10],
+    ),
+    false,
+  )
+  assert.equal(meshRequestIsCurrent(3, 3, 'identity-a', 'identity-a'), true)
+  assert.equal(meshRequestIsCurrent(3, 4, 'identity-a', 'identity-a'), false)
+  assert.equal(meshRequestIsCurrent(3, 3, 'identity-a', 'identity-b'), false)
 })

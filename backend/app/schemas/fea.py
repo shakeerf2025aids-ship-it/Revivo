@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 
 
 FEAReadinessStatus = Literal["NOT_AVAILABLE", "NOT_READY", "GENERATED", "VALIDATED"]
@@ -219,8 +219,8 @@ class FEARegionSelectionRequest(BaseModel):
 
     msh_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     source_stl_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    load_node_ids: list[int] = Field(min_length=1, max_length=2_000_000)
-    support_node_ids: list[int] = Field(min_length=1, max_length=2_000_000)
+    load_node_ids: list[StrictInt] = Field(min_length=1, max_length=2_000_000)
+    support_node_ids: list[StrictInt] = Field(min_length=1, max_length=2_000_000)
 
     @field_validator("load_node_ids", "support_node_ids")
     @classmethod
@@ -236,8 +236,8 @@ class FEARegionSelectionResponse(BaseModel):
     reconstruction_id: str
     msh_sha256: str
     source_stl_sha256: str
-    load_node_ids: list[int]
-    support_node_ids: list[int]
+    load_node_ids: list[StrictInt]
+    support_node_ids: list[StrictInt]
     selection_version: int = 1
     solver_enabled: Literal[False] = False
     structural_safety_verified: Literal[False] = False
