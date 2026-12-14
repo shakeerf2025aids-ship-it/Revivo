@@ -1,0 +1,119 @@
+from pathlib import Path
+
+from app.core.config import Settings
+from app.schemas.reconstruction import (
+    ReconstructionMode,
+    ReconstructionResponse,
+    SingleViewAssumptions,
+    SourceImageReference,
+)
+from app.services.mesh_service import GeometryProcessingError, get_geometry_capabilities
+from app.services.multiview_service import MultiViewReconstructionError, run_multiview_reconstruction
+from app.services.single_view_service import run_single_image_reconstruction
+
+
+class ReconstructionAgent:
+    """Coordinates single-image visual approximation or multi-view COLMAP reconstruction."""
+
+    def execute(
+        self,
+        reconstruction_id: str,
+        mode: ReconstructionMode,
+        upload_dir: Path,
+        image_paths: list[Path],
+        source_images: list[SourceImageReference],
+        output_dir: Path,
+        settings: Settings,
+        assumptions: SingleViewAssumptions | None = None,
+    ) -> ReconstructionResponse:
+        capabilities = get_geometry_capabilities(settings)
+
+        if mode == "single_image_approx":
+            try:
+                result = run_single_image_reconstruction(
+                    reconstruction_id=reconstruction_id,
+                    view_image_path=image_paths[0],
+                    source_ref=source_images[0],
+                    output_dir=output_dir,
+                    assumptions=assumptions,
+                )
+            except GeometryProcessingError as exc:
+                return ReconstructionResponse(
+                    reconstruction_id=reconstruction_id,
+                    mode=mode,
+                    status="failed",
+                    reconstruction_method="Single-image parameterized visual approximation",
+                    source_images=source_images,
+                    processing_errors=[exc.message],
+                    editable_assumptions=assumptions,
+                    capabilities=capabilities,
+                )
+
+            return ReconstructionResponse(
+                reconstruction_id=reconstruction_id,
+                mode=mode,
+                status="completed",
+                model_file_url=f"/api/reconstructions/{reconstruction_id}/model?format={result.model_format}",
+                model_format=result.model_format,
+                available_formats=result.available_formats,
+                vertex_count=result.geometry_metadata.vertex_count,
+                face_count=result.geometry_metadata.face_count,
+                point_count=result.geometry_metadata.point_count,
+                bounding_box=result.geometry_metadata.bounding_box,
+                model_units=result.geometry_metadata.model_units,
+                scale_calibration_status=result.geometry_metadata.scale_calibration_status,
+                reconstruction_method=result.reconstruction_method,
+                quality_assessment=None,
+                confidence_score=None,
+                geometry_metadata=result.geometry_metadata,
+                source_images=source_images,
+                known_limitations=result.known_limitations,
+                processing_errors=[],
+                editable_assumptions=result.assumptions,
+                capabilities=capabilities,
+            )
+
+        # Mode B: multi-view photogrammetry (COLMAP)
+        try:
+            mv_result = run_multiview_reconstruction(
+                reconstruction_id=reconstruction_id,
+                image_dir=upload_dir,
+                output_dir=output_dir,
+                settings=settings,
+            )
+        except (MultiViewReconstructionError, GeometryProcessingError) as exc:
+            return ReconstructionResponse(
+                reconstruction_id=reconstruction_id,
+                mode=mode,
+                status="failed",
+                reconstruction_method="COLMAP sparse Structure-from-Motion (SfM) photogrammetry",
+                source_images=source_images,
+                known_limitations=[
+                    "Multi-view photogrammetry requires COLMAP installed on the backend host and overlapping textured views."
+                ],
+                processing_errors=[exc.message],
+                capabilities=capabilities,
+            )
+
+        return ReconstructionResponse(
+            reconstruction_id=reconstruction_id,
+            mode=mode,
+            status="completed",
+            model_file_url=f"/api/reconstructions/{reconstruction_id}/model?format={mv_result.model_format}",
+            model_format=mv_result.model_format,
+            available_formats=mv_result.available_formats,
+            vertex_count=mv_result.geometry_metadata.vertex_count,
+            face_count=mv_result.geometry_metadata.face_count,
+            point_count=mv_result.geometry_metadata.point_count,
+            bounding_box=mv_result.geometry_metadata.bounding_box,
+            model_units=mv_result.geometry_metadata.model_units,
+            scale_calibration_status=mv_result.geometry_metadata.scale_calibration_status,
+            reconstruction_method=mv_result.reconstruction_method,
+            quality_assessment=mv_result.quality_assessment,
+            confidence_score=mv_result.confidence_score,
+            geometry_metadata=mv_result.geometry_metadata,
+            source_images=source_images,
+            known_limitations=mv_result.known_limitations,
+            processing_errors=[],
+            capabilities=capabilities,
+        )

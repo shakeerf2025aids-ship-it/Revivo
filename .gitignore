@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+.venv/
+venv/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Generated engineering data
+backend/storage/uploads/*
+backend/storage/models/*
+backend/storage/cad/*
+backend/storage/reports/*
+backend/storage/temp/*
+!backend/storage/uploads/.gitkeep
+!backend/storage/models/.gitkeep
+!backend/storage/cad/.gitkeep
+!backend/storage/reports/.gitkeep
+!backend/storage/temp/.gitkeep
+
+# Node
+node_modules/
+frontend/dist/
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,182 @@
+import axios from 'axios'
+
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL
+
+if (!apiBaseUrl) {
+  throw new Error('VITE_API_BASE_URL must be set in the frontend environment.')
+}
+
+const normalizedBaseUrl = apiBaseUrl.replace(/\/+$/, '')
+
+const api = axios.create({
+  baseURL: normalizedBaseUrl,
+  timeout: 5000,
+})
+
+function extractApiError(error, fallbackMessage) {
+  if (axios.isAxiosError(error)) {
+    const detail = error.response?.data?.detail
+    const status = error.response?.status ?? 0
+
+    if (Array.isArray(detail) && detail.length > 0) {
+      const first = detail[0]
+      const field = Array.isArray(first?.loc) ? first.loc[first.loc.length - 1] : ''
+      const message = first?.msg
+        ? `${field ? `${field}: ` : ''}${first.msg}`
+        : fallbackMessage
+      const err = new Error(message)
+      err.code = 'validation_error'
+      err.status = status
+      return err
+    }
+
+    if (detail && typeof detail === 'object') {
+      const err = new Error(detail.message || fallbackMessage)
+      err.code = detail.code || 'api_error'
+      err.status = status
+      return err
+    }
+
+    if (typeof detail === 'string' && detail.trim()) {
+      const err = new Error(detail)
+      err.code = 'api_error'
+      err.status = status
+      return err
+    }
+
+    if (error.code === 'ECONNABORTED') {
+      const err = new Error('Request timed out while waiting for the backend.')
+      err.code = 'timeout'
+      err.status = 504
+      return err
+    }
+
+    if (!error.response) {
+      const err = new Error(
+        `Unable to reach the RIVIVO backend at ${normalizedBaseUrl}. Ensure the FastAPI server is running.`,
+      )
+      err.code = 'network_error'
+      err.status = 0
+      return err
+    }
+  }
+
+  return error instanceof Error ? error : new Error(fallbackMessage)
+}
+
+export function getApiUrl(path) {
+  if (!path) return ''
+  if (path.startsWith('http://') || path.startsWith('https://')) return path
+  return `${normalizedBaseUrl}${path.startsWith('/') ? '' : '/'}${path}`
+}
+
+export async function getBackendHealth() {
+  const response = await api.get('/health')
+  return response.data
+}
+
+export async function analyzeProductImage({ file, productName, material, application }) {
+  const formData = new FormData()
+  formData.append('image', file)
+
+  if (productName?.trim()) {
+    formData.append('product_name', productName.trim())
+  }
+  if (material?.trim()) {
+    formData.append('material', material.trim())
+  }
+  if (application?.trim()) {
+    formData.append('application', application.trim())
+  }
+
+  try {
+    const response = await api.post('/api/products/analyze', formData, {
+      timeout: 30000,
+    })
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Product analysis failed.')
+  }
+}
+
+export async function getReconstructionCapabilities() {
+  try {
+    const response = await api.get('/api/reconstructions/capabilities')
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Unable to read reconstruction capabilities.')
+  }
+}
+
+export async function createReconstruction({ mode, files, assumptions }) {
+  const formData = new FormData()
+  formData.append('mode', mode)
+
+  for (const file of files) {
+    formData.append('images', file)
+  }
+
+  if (mode === 'single_image_approx' && assumptions) {
+    formData.append('profile_type', assumptions.profile_type)
+    formData.append('base_length_units', String(assumptions.base_length_units))
+    formData.append('flange_height_units', String(assumptions.flange_height_units))
+    formData.append('width_units', String(assumptions.width_units))
+    formData.append('thickness_units', String(assumptions.thickness_units))
+    if (
+      assumptions.calibrated_base_length_mm !== null &&
+      assumptions.calibrated_base_length_mm !== undefined &&
+      String(assumptions.calibrated_base_length_mm).trim() !== ''
+    ) {
+      formData.append('calibrated_base_length_mm', String(assumptions.calibrated_base_length_mm))
+    }
+  }
+
+  try {
+    const response = await api.post('/api/reconstructions', formData, {
+      timeout: 60000,
+    })
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Failed to start 3D reconstruction job.')
+  }
+}
+
+export async function getReconstructionStatus(reconstructionId) {
+  try {
+    const response = await api.get(`/api/reconstructions/${reconstructionId}`)
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Failed to retrieve reconstruction status.')
+  }
+}
+
+export async function getReconstructionGeometry(reconstructionId) {
+  try {
+    const response = await api.get(`/api/reconstructions/${reconstructionId}/geometry`)
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Failed to retrieve geometry metadata.')
+  }
+}
+
+export async function updateReconstructionAssumptions(reconstructionId, assumptions) {
+  try {
+    const response = await api.patch(
+      `/api/reconstructions/${reconstructionId}/assumptions`,
+      assumptions,
+      { timeout: 30000 },
+    )
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Failed to update reconstruction assumptions.')
+  }
+}
+
+export async function createPlyTestFixture(kind = 'point_cloud') {
+  try {
+    const response = await api.post(`/api/reconstructions/fixtures/ply?kind=${encodeURIComponent(kind)}`)
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Failed to create synthetic PLY test fixture.')
+  }
+}

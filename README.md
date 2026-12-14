@@ -1,0 +1,86 @@
+# RIVIVO
+
+RIVIVO is an AI-assisted reverse-engineering and product-redesign platform. Its initial engineering MVP focuses on an L-shaped mild-steel automotive mounting bracket.
+
+## Project layout
+
+- `backend/` — FastAPI application, engineering services, and LangGraph workflow.
+- `frontend/` — React and Vite application.
+- `docs/` — Architecture, milestone roadmap, and engineering rules.
+
+## Prerequisites
+
+- Python 3.11 (the Windows `py` launcher is supported).
+- Node.js 20.19+ and npm.
+- PowerShell on Windows.
+
+## Backend setup
+
+From the project root:
+
+```powershell
+cd backend
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+The backend loads local settings from `backend/.env` using Pydantic Settings. Local `.env` files are git-ignored; keep any API keys out of source control and use `.env.example` as a template.
+
+## Frontend setup
+
+From the project root:
+
+```powershell
+cd frontend
+npm install
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+Set `VITE_API_BASE_URL` in `frontend/.env` to the backend origin. The local example is `http://127.0.0.1:8000`.
+
+## Run both applications
+
+Start the backend in one PowerShell terminal:
+
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
+python -m uvicorn app.main:app --reload
+```
+
+Start the frontend in a second terminal:
+
+```powershell
+cd frontend
+npm run dev
+```
+
+Local URLs:
+
+- Frontend: <http://127.0.0.1:5175> (or <http://localhost:5175>)
+- Backend root: <http://127.0.0.1:8000/>
+- Health check: <http://127.0.0.1:8000/health>
+- API documentation: <http://127.0.0.1:8000/docs>
+
+The workspace header health indicator checks the actual `/health` response. Vite is pinned to port 5175 to avoid conflicting with services already using 5173 or 5174. Both `localhost` and `127.0.0.1` origins on ports 5173, 5174, and 5175 are allowed by the local backend CORS configuration.
+
+## Troubleshooting
+
+- **Python version mismatch:** Use `py -3.11` to create the virtual environment and activate `backend\.venv` before installing or running backend commands.
+- **Backend dependency errors:** From `backend`, run `python -m pip install -r requirements.txt`.
+- **Frontend dependency errors:** From `frontend`, run `npm install`.
+- **Backend disconnected in the UI:** Confirm the backend is running and `frontend/.env` points to its origin. Restart Vite after changing `.env`.
+- **CORS errors:** Open this frontend on `http://127.0.0.1:5175` or `http://localhost:5175`; add another local origin to `FRONTEND_ORIGINS` in `backend/.env` if needed.
+- **Port already in use:** Stop the process using port 8000 or 5173, or configure the server to use another port and update the frontend URL/CORS origin accordingly.
+
+Follow [docs/development-roadmap.md](docs/development-roadmap.md) in order. Do not begin a later milestone until the preceding phase has been verified.
+
+## Safety and evidence
+
+Never present unknown dimensions, material grades, analysis results, or performance metrics as facts. Record each value's source and distinguish measured, calculated, estimated, and simulated results. Generated CAD scripts require explicit approval before execution.
+
+## Configuration
+
+Use [`.env.example`](.env.example) as a key-free template. Keep real credentials in local environment files and never commit them.

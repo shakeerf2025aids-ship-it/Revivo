@@ -1,0 +1,345 @@
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Iterable, Literal
+
+import numpy as np
+import trimesh
+
+from app.core.config import Settings, get_settings
+from app.schemas.reconstruction import (
+    BoundingBox3D,
+    GeometryDimensionEntry,
+    GeometryMetadataResponse,
+    MeshCleanupReport,
+    ModelFormat,
+    ModelUnits,
+    ReconstructionCapabilities,
+    ScaleCalibrationStatus,
+)
+
+
+class GeometryProcessingError(Exception):
+    """Raised when geometry loading, validation, cleanup, or export fails."""
+
+    def __init__(self, message: str, status_code: int = 422, code: str = "geometry_error") -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+        self.code = code
+
+
+def is_open3d_available() -> bool:
+    try:
+        import open3d  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def is_colmap_available(settings: Settings | None = None) -> bool:
+    active = settings or get_settings()
+    executable = (active.colmap_executable or "colmap").strip()
+    if Path(executable).is_file():
+        return True
+    return shutil.which(executable) is not None
+
+
+def get_colmap_version(settings: Settings | None = None) -> str | None:
+    if not is_colmap_available(settings):
+        return None
+    active = settings or get_settings()
+    executable = (active.colmap_executable or "colmap").strip()
+    try:
+        proc = subprocess.run(
+            [executable, "-h"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        combined = (proc.stdout or proc.stderr or "").strip()
+        first_line = combined.splitlines()[0].strip() if combined else ""
+        return first_line[:120] if first_line else "COLMAP available"
+    except Exception:
+        return None
+
+
+def get_geometry_capabilities(settings: Settings | None = None) -> ReconstructionCapabilities:
+    colmap_ok = is_colmap_available(settings)
+    return ReconstructionCapabilities(
+        trimesh_available=True,
+        open3d_available=is_open3d_available(),
+        colmap_available=colmap_ok,
+        colmap_version=get_colmap_version(settings) if colmap_ok else None,
+        supported_export_formats=["glb", "stl", "ply"],
+    )
+
+
+def create_synthetic_ply_fixture(
+    kind: Literal["point_cloud", "mesh"],
+) -> tuple[bytes, trimesh.PointCloud | trimesh.Trimesh]:
+    """
+    Create a deterministic synthetic PLY fixture for viewer and geometry-pipeline testing.
+
+    Strictly labeled as synthetic test geometry, never as a reconstructed product.
+    """
+    if kind == "mesh":
+        base = trimesh.creation.box(
+            extents=[1.6, 0.16, 0.9],
+            transform=trimesh.transformations.translation_matrix([0.0, 0.08, 0.0]),
+        )
+        upright = trimesh.creation.box(
+            extents=[1.6, 0.84, 0.16],
+            transform=trimesh.transformations.translation_matrix([0.0, 0.58, -0.37]),
+        )
+        geom: trimesh.PointCloud | trimesh.Trimesh = trimesh.util.concatenate([base, upright])
+        geom.merge_vertices()
+        raw = geom.export(file_type="ply")
+        ply_bytes = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
+        return ply_bytes, geom
+
+    # Deterministic L-profile 3D point cloud fixture (72 points across base and upright surfaces).
+    xs = np.linspace(-0.8, 0.8, 6)
+    zs = np.linspace(-0.45, 0.45, 6)
+    ys = np.linspace(0.16, 1.0, 6)
+    pts: list[list[float]] = []
+    for x in xs:
+        for z in zs:
+            pts.append([float(x), 0.16, float(z)])
+        for y in ys:
+            pts.append([float(x), float(y), -0.37])
+    cloud = trimesh.PointCloud(np.array(pts, dtype=np.float64))
+    raw = cloud.export(file_type="ply")
+    ply_bytes = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
+    return ply_bytes, cloud
+
+
+def validate_geometry(geometry: trimesh.Trimesh | trimesh.PointCloud) -> None:
+    """Validate that loaded mesh or point-cloud geometry is non-empty and finite."""
+    vertices = getattr(geometry, "vertices", None)
+    if vertices is None or len(vertices) == 0:
+        raise GeometryProcessingError("Geometry contains no vertices.", code="empty_geometry")
+
+    if not np.all(np.isfinite(vertices)):
+        raise GeometryProcessingError(
+            "Geometry contains non-finite (NaN or Inf) vertex coordinates.",
+            code="non_finite_geometry",
+        )
+
+    if isinstance(geometry, trimesh.Trimesh):
+        if geometry.faces is None or len(geometry.faces) == 0:
+            raise GeometryProcessingError("Mesh contains no triangular faces.", code="empty_faces")
+        if int(np.max(geometry.faces)) >= len(geometry.vertices) or int(np.min(geometry.faces)) < 0:
+            raise GeometryProcessingError(
+                "Mesh contains out-of-range face vertex indices.",
+                code="invalid_face_indices",
+            )
+
+
+def load_mesh(mesh_path: Path) -> trimesh.Trimesh:
+    """Load and validate a triangle mesh from disk."""
+    if not mesh_path.is_file():
+        raise GeometryProcessingError(
+            f"Mesh file not found: {mesh_path.name}",
+            status_code=404,
+            code="mesh_not_found",
+        )
+    try:
+        loaded = trimesh.load(mesh_path, force="mesh")
+    except Exception as exc:
+        raise GeometryProcessingError(
+            f"Unable to load mesh file '{mesh_path.name}': {exc}",
+            code="mesh_load_failed",
+        ) from exc
+
+    if isinstance(loaded, trimesh.Scene):
+        geometries = [g for g in loaded.geometry.values() if isinstance(g, trimesh.Trimesh)]
+        if not geometries:
+            raise GeometryProcessingError("Loaded scene contains no triangle mesh.", code="empty_mesh")
+        mesh = trimesh.util.concatenate(geometries)
+    elif isinstance(loaded, trimesh.Trimesh):
+        mesh = loaded
+    else:
+        raise GeometryProcessingError("Loaded file is not a valid triangle mesh.", code="invalid_mesh")
+
+    validate_geometry(mesh)
+    return mesh
+
+
+def load_point_cloud(point_cloud_path: Path) -> trimesh.PointCloud:
+    """Load and validate a point cloud (via Open3D when available, else Trimesh)."""
+    if not point_cloud_path.is_file():
+        raise GeometryProcessingError(
+            f"Point cloud file not found: {point_cloud_path.name}",
+            status_code=404,
+            code="point_cloud_not_found",
+        )
+
+    if is_open3d_available():
+        import open3d as o3d
+
+        pcd = o3d.io.read_point_cloud(str(point_cloud_path))
+        points = np.asarray(pcd.points)
+        if points.size == 0:
+            raise GeometryProcessingError("Loaded Open3D point cloud is empty.", code="empty_point_cloud")
+        colors = np.asarray(pcd.colors) if pcd.has_colors() else None
+        cloud = trimesh.PointCloud(vertices=points, colors=colors)
+        validate_geometry(cloud)
+        return cloud
+
+    try:
+        loaded = trimesh.load(point_cloud_path, process=False)
+    except Exception as exc:
+        raise GeometryProcessingError(
+            f"Unable to load point cloud '{point_cloud_path.name}': {exc}",
+            code="point_cloud_load_failed",
+        ) from exc
+
+    if isinstance(loaded, trimesh.PointCloud):
+        cloud = loaded
+    elif isinstance(loaded, trimesh.Trimesh):
+        cloud = trimesh.PointCloud(vertices=loaded.vertices)
+    else:
+        raise GeometryProcessingError(
+            "Loaded file could not be interpreted as a point cloud.",
+            code="invalid_point_cloud",
+        )
+
+    validate_geometry(cloud)
+    return cloud
+
+
+def cleanup_mesh(mesh: trimesh.Trimesh) -> tuple[trimesh.Trimesh, MeshCleanupReport]:
+    """Perform safe mesh cleanup without distorting deliberate geometry."""
+    cleaned = mesh.copy()
+    initial_vertices = int(len(cleaned.vertices))
+    initial_faces = int(len(cleaned.faces))
+
+    cleaned.remove_infinite_values()
+
+    unique_mask = cleaned.unique_faces()
+    removed_duplicates = int(np.count_nonzero(~unique_mask))
+    if removed_duplicates > 0:
+        cleaned.update_faces(unique_mask)
+
+    nondegenerate_mask = cleaned.nondegenerate_faces()
+    removed_degenerate = int(np.count_nonzero(~nondegenerate_mask))
+    if removed_degenerate > 0:
+        cleaned.update_faces(nondegenerate_mask)
+
+    cleaned.merge_vertices()
+    cleaned.remove_unreferenced_vertices()
+    cleaned.fix_normals()
+
+    validate_geometry(cleaned)
+
+    merged_vertices = max(0, initial_vertices - int(len(cleaned.vertices)))
+    # Ensure face loss accounting stays non-negative if faces collapsed during vertex merge.
+    if len(cleaned.faces) < initial_faces and (removed_duplicates + removed_degenerate) == 0:
+        removed_degenerate = initial_faces - int(len(cleaned.faces))
+
+    report = MeshCleanupReport(
+        removed_duplicate_faces=removed_duplicates,
+        removed_degenerate_faces=removed_degenerate,
+        merged_vertices=merged_vertices,
+        is_watertight=bool(cleaned.is_watertight),
+        is_valid_volume=bool(cleaned.is_volume),
+    )
+    return cleaned, report
+
+
+def compute_bounding_box(
+    geometry: trimesh.Trimesh | trimesh.PointCloud,
+    units: ModelUnits = "arbitrary_model_units",
+) -> BoundingBox3D:
+    """Compute axis-aligned bounding box in explicit model units (never converting uncalibrated units to mm)."""
+    validate_geometry(geometry)
+    bounds = geometry.bounds
+    if bounds is None or bounds.shape != (2, 3):
+        raise GeometryProcessingError("Failed to compute geometry bounding box.", code="bbox_failed")
+
+    min_corner = [round(float(v), 6) for v in bounds[0]]
+    max_corner = [round(float(v), 6) for v in bounds[1]]
+    dimensions = [round(float(max_c - min_c), 6) for min_c, max_c in zip(min_corner, max_corner)]
+
+    return BoundingBox3D(
+        min_corner=min_corner,
+        max_corner=max_corner,
+        dimensions=dimensions,
+        units=units,
+        provenance="calculated",
+    )
+
+
+def export_mesh(
+    mesh: trimesh.Trimesh,
+    output_dir: Path,
+    base_name: str = "model",
+    formats: Iterable[ModelFormat] = ("glb", "stl"),
+) -> dict[ModelFormat, Path]:
+    """Export validated triangle mesh safely inside output_dir."""
+    validate_geometry(mesh)
+    resolved_dir = output_dir.resolve()
+    resolved_dir.mkdir(parents=True, exist_ok=True)
+
+    exported: dict[ModelFormat, Path] = {}
+    for fmt in formats:
+        if fmt not in ("glb", "stl", "ply"):
+            raise GeometryProcessingError(f"Unsupported export format: {fmt}", code="unsupported_export_format")
+        target = (resolved_dir / f"{base_name}.{fmt}").resolve()
+        if target.parent != resolved_dir:
+            raise GeometryProcessingError("Export path escaped target model directory.", code="unsafe_export_path")
+
+        raw = mesh.export(file_type=fmt)
+        data = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
+        if not data:
+            raise GeometryProcessingError(f"Exported {fmt.upper()} output was empty.", code="empty_export")
+        target.write_bytes(data)
+        exported[fmt] = target
+
+    return exported
+
+
+def build_geometry_metadata(
+    reconstruction_id: str,
+    geometry: trimesh.Trimesh | trimesh.PointCloud,
+    model_format: ModelFormat | None,
+    available_formats: list[ModelFormat],
+    model_units: ModelUnits = "arbitrary_model_units",
+    scale_calibrated: bool = False,
+    measured_values: list[GeometryDimensionEntry] | None = None,
+    estimated_values: list[GeometryDimensionEntry] | None = None,
+    assumed_values: list[GeometryDimensionEntry] | None = None,
+    cleanup_report: MeshCleanupReport | None = None,
+) -> GeometryMetadataResponse:
+    """Build structured geometry metadata separating measured, estimated, and assumed values."""
+    bbox = compute_bounding_box(geometry, units=model_units)
+    calibration_status: ScaleCalibrationStatus = "calibrated" if scale_calibrated else "uncalibrated"
+
+    if isinstance(geometry, trimesh.Trimesh):
+        vertex_count = int(len(geometry.vertices))
+        face_count = int(len(geometry.faces))
+        point_count = None
+    else:
+        vertex_count = int(len(geometry.vertices))
+        face_count = 0
+        point_count = int(len(geometry.vertices))
+
+    return GeometryMetadataResponse(
+        reconstruction_id=reconstruction_id,
+        model_format=model_format,
+        available_formats=available_formats,
+        vertex_count=vertex_count,
+        face_count=face_count,
+        point_count=point_count,
+        bounding_box=bbox,
+        mesh_dimensions=bbox.dimensions,
+        model_units=model_units,
+        scale_calibrated=scale_calibrated,
+        scale_calibration_status=calibration_status,
+        measured_values=measured_values or [],
+        estimated_values=estimated_values or [],
+        assumed_values=assumed_values or [],
+        cleanup_report=cleanup_report,
+    )

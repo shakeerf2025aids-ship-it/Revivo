@@ -1,0 +1,220 @@
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    UploadFile,
+)
+from fastapi.responses import FileResponse
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+
+from app.core.config import Settings, get_settings
+from app.schemas.reconstruction import (
+    GeometryMetadataResponse,
+    ModelFormat,
+    PlyFixtureKind,
+    ReconstructionCapabilities,
+    ReconstructionMode,
+    ReconstructionResponse,
+    SingleViewAssumptions,
+    SingleViewProfileType,
+)
+from app.services.mesh_service import (
+    build_geometry_metadata,
+    create_synthetic_ply_fixture,
+    get_geometry_capabilities,
+)
+from app.services.preprocessing_service import preprocess_reconstruction_images
+from app.services.reconstruction_manager import ReconstructionJobError, reconstruction_manager
+from app.utils.file_validation import FileValidationError
+
+
+router = APIRouter(prefix="/api/reconstructions", tags=["reconstructions"])
+
+MEDIA_TYPES: dict[ModelFormat, str] = {
+    "glb": "model/gltf-binary",
+    "stl": "model/stl",
+    "ply": "application/octet-stream",
+}
+
+
+@router.get("/capabilities", response_model=ReconstructionCapabilities)
+def read_reconstruction_capabilities(
+    settings: Settings = Depends(get_settings),
+) -> ReconstructionCapabilities:
+    return get_geometry_capabilities(settings)
+
+
+@router.post("/fixtures/ply", response_model=ReconstructionResponse)
+def create_ply_test_fixture(
+    kind: PlyFixtureKind = Query(default="point_cloud"),
+    settings: Settings = Depends(get_settings),
+) -> ReconstructionResponse:
+    """Create a clearly labeled synthetic PLY point-cloud or mesh fixture for viewer testing."""
+    ply_bytes, geometry = create_synthetic_ply_fixture(kind)
+    metadata = build_geometry_metadata(
+        reconstruction_id="fixture-pending",
+        geometry=geometry,
+        model_format="ply",
+        available_formats=["ply"],
+        model_units="arbitrary_model_units",
+        scale_calibrated=False,
+    )
+    job = reconstruction_manager.create_synthetic_ply_fixture_job(
+        kind=kind,
+        ply_bytes=ply_bytes,
+        geometry_metadata=metadata,
+        settings=settings,
+    )
+    updated_meta = job.geometry_metadata.model_copy(update={"reconstruction_id": job.reconstruction_id})
+    updated_job = job.model_copy(update={"geometry_metadata": updated_meta})
+    reconstruction_manager._save_job(settings, updated_job)
+    return updated_job
+
+
+@router.post("", response_model=ReconstructionResponse, status_code=202)
+async def create_reconstruction(
+    background_tasks: BackgroundTasks,
+    mode: ReconstructionMode = Form(default="single_image_approx"),
+    images: list[UploadFile] = File(..., description="One JPG/JPEG/PNG image (single-view) or ordered set (multi-view)."),
+    profile_type: SingleViewProfileType = Form(default="l_bracket"),
+    base_length_units: float = Form(default=1.6),
+    flange_height_units: float = Form(default=1.0),
+    width_units: float = Form(default=0.9),
+    thickness_units: float = Form(default=0.14),
+    calibrated_base_length_mm: float | None = Form(default=None),
+    settings: Settings = Depends(get_settings),
+) -> ReconstructionResponse:
+    assumptions: SingleViewAssumptions | None = None
+    if mode == "single_image_approx":
+        try:
+            assumptions = SingleViewAssumptions(
+                profile_type=profile_type,
+                base_length_units=base_length_units,
+                flange_height_units=flange_height_units,
+                width_units=width_units,
+                thickness_units=thickness_units,
+                calibrated_base_length_mm=calibrated_base_length_mm,
+            )
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_assumptions",
+                    "message": "Assumed single-image dimensions are out of valid bounds.",
+                },
+            ) from exc
+
+    reconstruction_id = reconstruction_manager.new_job_id()
+    try:
+        upload_dir, preprocessed_views = await preprocess_reconstruction_images(
+            upload_files=images,
+            mode=mode,
+            reconstruction_id=reconstruction_id,
+            settings=settings,
+        )
+    except FileValidationError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+    source_images = [view.source_ref for view in preprocessed_views]
+    image_paths = [view.image_path for view in preprocessed_views]
+
+    queued = reconstruction_manager.create_queued_job(
+        reconstruction_id=reconstruction_id,
+        mode=mode,
+        source_images=source_images,
+        settings=settings,
+        assumptions=assumptions,
+    )
+
+    background_tasks.add_task(
+        reconstruction_manager.run_job,
+        reconstruction_id=reconstruction_id,
+        mode=mode,
+        upload_dir=upload_dir,
+        image_paths=image_paths,
+        source_images=source_images,
+        settings=settings,
+        assumptions=assumptions,
+    )
+    return queued
+
+
+@router.get("/{reconstruction_id}", response_model=ReconstructionResponse)
+def get_reconstruction_status(
+    reconstruction_id: str,
+    settings: Settings = Depends(get_settings),
+) -> ReconstructionResponse:
+    try:
+        return reconstruction_manager.get_job(reconstruction_id, settings)
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+
+@router.get("/{reconstruction_id}/geometry", response_model=GeometryMetadataResponse)
+def get_reconstruction_geometry(
+    reconstruction_id: str,
+    settings: Settings = Depends(get_settings),
+) -> GeometryMetadataResponse:
+    try:
+        return reconstruction_manager.get_geometry_metadata(reconstruction_id, settings)
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+
+@router.get("/{reconstruction_id}/model")
+def download_reconstruction_model(
+    reconstruction_id: str,
+    format: ModelFormat | None = Query(default=None),
+    settings: Settings = Depends(get_settings),
+) -> FileResponse:
+    try:
+        file_path, resolved_format = reconstruction_manager.resolve_model_file(
+            reconstruction_id=reconstruction_id,
+            requested_format=format,
+            settings=settings,
+        )
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+    return FileResponse(
+        path=file_path,
+        media_type=MEDIA_TYPES[resolved_format],
+        filename=f"rivivo_{reconstruction_id[:8]}.{resolved_format}",
+    )
+
+
+@router.patch("/{reconstruction_id}/assumptions", response_model=ReconstructionResponse)
+async def update_reconstruction_assumptions(
+    reconstruction_id: str,
+    assumptions: SingleViewAssumptions,
+    settings: Settings = Depends(get_settings),
+) -> ReconstructionResponse:
+    try:
+        return await run_in_threadpool(
+            reconstruction_manager.update_single_view_assumptions,
+            reconstruction_id=reconstruction_id,
+            assumptions=assumptions,
+            settings=settings,
+        )
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
