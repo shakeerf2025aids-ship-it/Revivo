@@ -366,3 +366,22 @@ export async function runFEASolver(reconstructionId, payload) {
     throw extractApiError(error, 'FEA solver execution request failed.')
   }
 }
+
+
+export async function getFEARegionSelection(reconstructionId) {
+  try {
+    const response = await api.get(`/api/fea/regions/${reconstructionId}`)
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Unable to load saved FEA region selection.')
+  }
+}
+
+export async function saveFEARegionSelection(reconstructionId, payload) {
+  try {
+    const response = await api.put(`/api/fea/regions/${reconstructionId}`, payload, { timeout: 30000 })
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Unable to save FEA region selection.')
+  }
+}

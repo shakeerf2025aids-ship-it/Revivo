@@ -802,6 +802,8 @@ def build_fea_engineering_readiness(
         tetrahedral_mesh_validation_status=tet_val_status,
         mesher_available=capability.available,
         mesher_version=persisted_tet.mesher_version if persisted_tet else capability.version,
+        msh_sha256=persisted_tet.msh_sha256 if persisted_tet else None,
+        source_stl_sha256=persisted_tet.source_stl_sha256 if persisted_tet else None,
         node_count=persisted_tet.node_count if persisted_tet else 0,
         tetrahedron_count=persisted_tet.tetrahedron_count if persisted_tet else 0,
         connected_volume_regions=persisted_tet.connected_volume_regions if persisted_tet else 0,

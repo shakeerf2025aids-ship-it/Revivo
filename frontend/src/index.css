@@ -1332,3 +1332,25 @@ a:focus-visible {
     transition-duration: .01ms !important;
   }
 }
+
+.ws-fea-region-editor {
+  display: grid;
+  gap: 10px;
+}
+
+.ws-fea-region-editor .ws-fea-field {
+  display: grid;
+  gap: 6px;
+}
+
+.ws-fea-region-editor textarea {
+  width: 100%;
+  min-height: 68px;
+  resize: vertical;
+  border: 1px solid var(--border-color, #d5d9e0);
+  border-radius: 8px;
+  padding: 9px 10px;
+  color: inherit;
+  background: var(--surface, #fff);
+  font: inherit;
+}

@@ -180,6 +180,8 @@ class FEAEngineeringReadinessResponse(BaseModel):
     tetrahedral_mesh_validation_status: Literal["NOT_AVAILABLE", "NOT_READY", "VALIDATED"]
     mesher_available: bool
     mesher_version: str | None = None
+    msh_sha256: str | None = None
+    source_stl_sha256: str | None = None
     node_count: int = 0
     tetrahedron_count: int = 0
     connected_volume_regions: int = 0
