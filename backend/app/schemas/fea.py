@@ -60,3 +60,30 @@ class FEAPreflightResponse(BaseModel):
     warnings: list[str]
     structural_safety_verified: Literal[False] = False
     manufacturing_ready: Literal[False] = False
+
+
+from typing import Literal
+
+from pydantic import BaseModel
+
+
+class FEASurfaceMeshAuditResponse(BaseModel):
+    status: Literal["SURFACE_MESH_AUDITED", "NOT_READY"]
+    reconstruction_id: str
+    mesh_format: Literal["stl"] = "stl"
+    vertex_count: int
+    face_count: int
+    degenerate_face_count: int
+    connected_components: int
+    watertight: bool
+    winding_consistent: bool
+    valid_volume: bool
+    volume_model_units_cubed: float | None = None
+    model_units: str
+    scale_calibrated: bool
+    blockers: list[str]
+    warnings: list[str]
+    tetrahedral_mesh_generated: Literal[False] = False
+    solver_run: Literal[False] = False
+    structural_safety_verified: Literal[False] = False
+    manufacturing_ready: Literal[False] = False
