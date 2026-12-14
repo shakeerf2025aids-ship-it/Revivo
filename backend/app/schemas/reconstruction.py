@@ -22,8 +22,11 @@ ReconstructionArtifactKind = Literal[
     "dense_point_cloud_raw",
     "dense_point_cloud_filtered",
     "surface_mesh",
+    "calibrated_model",
     "synthetic_fixture",
 ]
+CalibrationAxis = Literal["bbox_max_extent", "bbox_x", "bbox_y", "bbox_z"]
+CalibrationUnits = Literal["millimeters", "meters"]
 
 
 class SingleViewAssumptions(BaseModel):
@@ -54,6 +57,46 @@ class SurfaceMeshRequest(BaseModel):
     outlier_std_ratio: float = Field(default=2.5, ge=0.5, le=10.0)
     downsample_voxel_size: float | None = Field(default=None, gt=0.0, le=10.0)
     surface_method: SurfaceMeshMethod = "scipy_alpha_shape"
+
+
+class ScaleCalibrationRequest(BaseModel):
+    """User-supplied physical reference measurement to calibrate arbitrary model units."""
+
+    reference_length: float = Field(..., gt=0.0, le=100000.0)
+    units: CalibrationUnits = "millimeters"
+    axis: CalibrationAxis = "bbox_max_extent"
+    notes: str | None = Field(default=None, max_length=240)
+
+
+class ScaleCalibrationRecord(BaseModel):
+    calibrated: bool = True
+    reference_value: float = Field(..., gt=0.0)
+    reference_units: CalibrationUnits = "millimeters"
+    reference_axis: CalibrationAxis = "bbox_max_extent"
+    uncalibrated_span: float = Field(..., gt=0.0)
+    scale_factor: float = Field(..., gt=0.0)
+    method: str
+    provenance: Literal["user_provided"] = "user_provided"
+    applied_to_artifact: str
+    calibrated_dimensions: list[float] = Field(..., min_length=3, max_length=3)
+    notes: str | None = None
+
+
+class ReconstructionQualityReport(BaseModel):
+    data_origin: Literal["real_photogrammetry", "single_image_approximation", "synthetic_test_fixture"]
+    is_real_photogrammetry: bool = False
+    input_image_count: int = Field(default=0, ge=0)
+    registered_image_count: int | None = Field(default=None, ge=0)
+    sparse_point_count: int | None = Field(default=None, ge=0)
+    dense_point_count: int | None = Field(default=None, ge=0)
+    surface_mesh_vertex_count: int | None = Field(default=None, ge=0)
+    surface_mesh_face_count: int | None = Field(default=None, ge=0)
+    connected_components: int | None = Field(default=None, ge=0)
+    valid_normals: bool | None = None
+    watertight: bool | None = None
+    scale_calibrated: bool = False
+    warnings: list[str] = Field(default_factory=list)
+    failures: list[str] = Field(default_factory=list)
 
 
 class BoundingBox3D(BaseModel):
@@ -170,6 +213,11 @@ class ReconstructionCapabilities(BaseModel):
     colmap_version: str | None = None
     colmap_error: str | None = None
     colmap_cpu_only_default: bool = True
+    cuda_available: bool = False
+    cuda_device_name: str | None = None
+    colmap_dense_stereo_supported: bool = False
+    colmap_dense_stereo_reason: str | None = None
+    colmap_commands_verified: list[str] = Field(default_factory=list)
     supported_export_formats: list[ModelFormat] = Field(default_factory=list)
     supported_surface_methods: list[SurfaceMeshMethod] = Field(default_factory=list)
 
@@ -214,6 +262,8 @@ class ReconstructionResponse(BaseModel):
     artifacts: list[ArtifactSummary] = Field(default_factory=list)
     point_cloud_report: PointCloudProcessingReport | None = None
     surface_mesh_report: SurfaceMeshReport | None = None
+    scale_calibration_record: ScaleCalibrationRecord | None = None
+    quality_report: ReconstructionQualityReport | None = None
     intermediate_artifacts_retained: bool = False
     editable_assumptions: SingleViewAssumptions | None = None
     capabilities: ReconstructionCapabilities | None = None

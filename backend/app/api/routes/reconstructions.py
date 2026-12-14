@@ -24,6 +24,7 @@ from app.schemas.reconstruction import (
     ReconstructionCapabilities,
     ReconstructionMode,
     ReconstructionResponse,
+    ScaleCalibrationRequest,
     SingleViewAssumptions,
     SingleViewProfileType,
     SurfaceMeshMethod,
@@ -78,8 +79,7 @@ def create_ply_test_fixture(
     )
     updated_meta = job.geometry_metadata.model_copy(update={"reconstruction_id": job.reconstruction_id})
     updated_job = job.model_copy(update={"geometry_metadata": updated_meta})
-    reconstruction_manager._save_job(settings, updated_job)
-    return updated_job
+    return reconstruction_manager._save_job(settings, updated_job)
 
 
 @router.post("", response_model=ReconstructionResponse, status_code=202)
@@ -242,6 +242,26 @@ async def generate_reconstruction_surface_mesh(
     try:
         return await run_in_threadpool(
             reconstruction_manager.generate_surface_mesh_for_job,
+            reconstruction_id=reconstruction_id,
+            request=request,
+            settings=settings,
+        )
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+
+@router.post("/{reconstruction_id}/calibrate", response_model=ReconstructionResponse)
+async def calibrate_reconstruction(
+    reconstruction_id: str,
+    request: ScaleCalibrationRequest,
+    settings: Settings = Depends(get_settings),
+) -> ReconstructionResponse:
+    try:
+        return await run_in_threadpool(
+            reconstruction_manager.calibrate_job,
             reconstruction_id=reconstruction_id,
             request=request,
             settings=settings,
