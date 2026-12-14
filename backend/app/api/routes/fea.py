@@ -9,10 +9,10 @@ from app.schemas.fea import (
     FEASurfaceMeshAuditResponse,
     FEASolveResponse,
     FEAVolumeMesherCapabilityResponse,
-    FEATetrahedralMeshResponse,
+    FEATetrahedralMeshResponse,\n    FEARegionSelectionRequest,\n    FEARegionSelectionResponse,
 )
 from app.services.fea_service import build_fea_preflight, get_fea_capabilities
-from app.services.fea_solver_service import run_fea_solver
+from app.services.fea_solver_service import run_fea_solver\nfrom app.services.fea_region_service import get_region_selection, save_region_selection
 from app.services.fea_mesh_audit_service import audit_cad_surface_mesh
 from app.services.fea_volume_mesh_service import probe_gmsh
 from app.services.fea_tetrahedral_service import (
@@ -91,5 +91,33 @@ def execute_fea_solver(
     """Execute linear-static FEA only when all physical geometry, mesh, confirmation, and solver prerequisites pass."""
     try:
         return run_fea_solver(reconstruction_id, request, settings)
+    except ReconstructionJobError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+
+
+@router.get("/regions/{reconstruction_id}", response_model=FEARegionSelectionResponse)
+def read_fea_region_selection(
+    reconstruction_id: str,
+    settings: Settings = Depends(get_settings),
+) -> FEARegionSelectionResponse:
+    """Return explicit load/support node selections only when they match the current mesh and CAD STL."""
+    try:
+        result = get_region_selection(reconstruction_id, settings)
+        if result is None:
+            raise HTTPException(status_code=404, detail={"code": "fea_region_selection_not_found", "message": "No current mesh-bound load/support region selection exists."})
+        return result
+    except ReconstructionJobError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+
+
+@router.put("/regions/{reconstruction_id}", response_model=FEARegionSelectionResponse)
+def write_fea_region_selection(
+    reconstruction_id: str,
+    request: FEARegionSelectionRequest,
+    settings: Settings = Depends(get_settings),
+) -> FEARegionSelectionResponse:
+    """Persist explicit mesh node sets after verifying exact mesh and source geometry identity."""
+    try:
+        return save_region_selection(reconstruction_id, request, settings)
     except ReconstructionJobError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
