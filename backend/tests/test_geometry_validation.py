@@ -373,22 +373,27 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         self.assertIn("no overlapping AABB pairs", details)
 
 
-    def test_shared_vertex_candidate_is_reported_as_inconclusive(self) -> None:
+    def test_shared_vertex_candidate_is_screened_and_reported_as_limited(self) -> None:
+        # Two non-coplanar triangles share one indexed vertex but occupy
+        # opposite sides of their common point. They should not be skipped.
         mesh = trimesh.Trimesh(
             vertices=np.asarray(
                 [
-                    [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0],
-                    [0.0, 0.0, 0.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0],
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [0.0, -1.0, 0.0],
                 ],
                 dtype=np.float64,
             ),
-            faces=np.asarray([[0, 1, 2], [3, 4, 5]], dtype=np.int64),
+            faces=np.asarray([[0, 1, 2], [0, 3, 4]], dtype=np.int64),
             process=False,
         )
         count, details = detect_self_intersections(mesh)
         self.assertEqual(count, 0)
         self.assertIn("LIMITED_CHECK", details)
-        self.assertIn("shared one or more vertices", details)
+        self.assertIn("shared indexed vertices and were screened", details)
         self.assertIn("inconclusive", details)
 
 
