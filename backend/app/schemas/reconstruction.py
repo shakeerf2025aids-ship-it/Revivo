@@ -228,6 +228,94 @@ class IntermediateCleanupResponse(BaseModel):
     removed_paths: list[str] = Field(default_factory=list)
 
 
+ValidationCheckStatus = Literal["passed", "warning", "failed", "not_applicable", "skipped"]
+
+
+class ValidationCheckResult(BaseModel):
+    check_id: str
+    name: str
+    status: ValidationCheckStatus
+    details: str
+    metric_value: str | int | float | bool | None = None
+
+
+class DimensionalMeasurementInput(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    axis: CalibrationAxis = "bbox_max_extent"
+    measured_value: float = Field(..., gt=0.0, le=100000.0)
+    units: CalibrationUnits = "millimeters"
+    tolerance_percent: float = Field(default=5.0, gt=0.0, le=100.0)
+
+
+class DimensionalComparisonEntry(BaseModel):
+    name: str
+    axis: CalibrationAxis
+    model_value: float
+    model_units: ModelUnits
+    model_value_provenance: Literal["user_provided", "estimated", "calculated", "assumed"]
+    measured_value: float
+    measured_units: CalibrationUnits
+    measured_provenance: Literal["measured"] = "measured"
+    absolute_deviation: float | None = None
+    percentage_deviation: float | None = None
+    deviation_provenance: Literal["calculated"] = "calculated"
+    tolerance_percent: float
+    status: Literal[
+        "within_tolerance",
+        "deviation_exceeds_tolerance",
+        "uncalibrated_model",
+    ]
+    note: str
+
+
+class GeometryValidationRequest(BaseModel):
+    artifact_kind: ReconstructionArtifactKind | None = None
+    measurements: list[DimensionalMeasurementInput] = Field(default_factory=list)
+
+
+class GeometryStatisticsSummary(BaseModel):
+    geometry_type: Literal["triangle_mesh", "point_cloud"]
+    vertex_count: int = Field(..., ge=0)
+    face_count: int = Field(default=0, ge=0)
+    point_count: int | None = Field(default=None, ge=0)
+    degenerate_face_count: int = Field(default=0, ge=0)
+    duplicate_vertex_count: int = Field(default=0, ge=0)
+    duplicate_face_count: int = Field(default=0, ge=0)
+    connected_components: int | None = Field(default=None, ge=0)
+    valid_normals: bool | None = None
+    consistent_winding: bool | None = None
+    is_watertight: bool | None = None
+    is_valid_volume: bool | None = None
+    self_intersection_count: int | None = Field(default=None, ge=0)
+    bounding_box: BoundingBox3D | None = None
+    model_units: ModelUnits = "arbitrary_model_units"
+    surface_area: float | None = None
+    volume: float | None = None
+
+
+class EngineeringValidationReport(BaseModel):
+    report_id: str
+    generated_at_utc: str
+    reconstruction_id: str
+    artifact_kind: ReconstructionArtifactKind
+    data_origin: Literal["real_photogrammetry", "single_image_approximation", "synthetic_test_fixture"]
+    is_synthetic_test_fixture: bool = False
+    overall_status: Literal["passed", "passed_with_warnings", "failed", "incomplete"]
+    ready_for_cad_stage: bool = False
+    manufacturing_ready: Literal[False] = False
+    structural_safety_verified: Literal[False] = False
+    calibration_status: ScaleCalibrationStatus = "uncalibrated"
+    model_units: ModelUnits = "arbitrary_model_units"
+    scale_calibration_record: ScaleCalibrationRecord | None = None
+    geometry_stats: GeometryStatisticsSummary | None = None
+    checks: list[ValidationCheckResult] = Field(default_factory=list)
+    dimensional_comparisons: list[DimensionalComparisonEntry] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    unverified_properties: list[str] = Field(default_factory=list)
+
+
 class ReconstructionResponse(BaseModel):
     reconstruction_id: str
     mode: ReconstructionMode
@@ -264,6 +352,7 @@ class ReconstructionResponse(BaseModel):
     surface_mesh_report: SurfaceMeshReport | None = None
     scale_calibration_record: ScaleCalibrationRecord | None = None
     quality_report: ReconstructionQualityReport | None = None
+    validation_report: EngineeringValidationReport | None = None
     intermediate_artifacts_retained: bool = False
     editable_assumptions: SingleViewAssumptions | None = None
     capabilities: ReconstructionCapabilities | None = None

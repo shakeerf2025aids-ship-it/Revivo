@@ -74,6 +74,15 @@ Filters and optionally voxel-downsamples an existing completed point-cloud recon
 ### `POST /api/reconstructions/{reconstruction_id}/calibrate`
 Applies user-provided physical scale (`reference_length`, `units` in `millimeters` | `meters`, `axis` in `bbox_max_extent` | `bbox_x` | `bbox_y` | `bbox_z`) to a completed geometry, rejecting near-zero/unsupported reference axes (`422`), preserving original source artifacts untouched, exporting a separate `calibrated_model` artifact, distinguishing `user_provided` reference measurements from uniformly scaled `estimated` dimensions, and updating `quality_report`.
 
+### `POST /api/reconstructions/{reconstruction_id}/validate`
+Runs Phase 5.6 engineering geometry checks (`vertices_validity`, `faces_validity`, `degenerate_triangles`, `duplicate_geometry`, `normals_and_winding`, `connected_components`, `watertight_and_volume`, pure-NumPy `self_intersections`, `bounding_box_and_units`) and compares independent physical `measurements` against calibrated geometry without mutating source artifacts.
+
+### `GET /api/reconstructions/{reconstruction_id}/validation-report`
+Returns stored `EngineeringValidationReport` JSON (`?download=true` adds attachment header).
+
+### `GET /api/reconstructions/{reconstruction_id}/validation-report.pdf`
+Generates and streams a formatted ReportLab PDF Engineering Geometry Validation Report (`application/pdf`).
+
 ### `PATCH /api/reconstructions/{reconstruction_id}/assumptions`
 Regenerates Mode A approximate geometry using updated `SingleViewAssumptions` JSON.
 

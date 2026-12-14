@@ -9,7 +9,9 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.schemas.reconstruction import (
     ArtifactSummary,
+    EngineeringValidationReport,
     GeometryMetadataResponse,
+    GeometryValidationRequest,
     IntermediateCleanupResponse,
     MeshCleanupReport,
     ModelFormat,
@@ -27,6 +29,8 @@ from app.services.calibration_service import (
     build_reconstruction_quality_report,
     calibrate_reconstruction_geometry,
 )
+from app.services.geometry_validation_service import validate_reconstruction_geometry
+from app.services.report_service import generate_validation_pdf_bytes
 from app.services.mesh_service import (
     GeometryProcessingError,
     build_geometry_metadata,
@@ -624,6 +628,7 @@ class ReconstructionManager:
                 "artifacts": artifacts,
                 "point_cloud_report": pc_report,
                 "surface_mesh_report": surface_report,
+                "validation_report": None,
                 "known_limitations": list(
                     dict.fromkeys([*(job.known_limitations or []), *surface_report.limitations])
                 ),
@@ -653,7 +658,61 @@ class ReconstructionManager:
             )
         except GeometryProcessingError as exc:
             raise ReconstructionJobError(exc.message, status_code=exc.status_code, code=exc.code) from exc
-        return self._save_job(settings, calibrated)
+        return self._save_job(settings, calibrated.model_copy(update={"validation_report": None}))
+
+    def validate_job(
+        self,
+        reconstruction_id: str,
+        request: GeometryValidationRequest,
+        settings: Settings,
+    ) -> ReconstructionResponse:
+        job = self.get_job(reconstruction_id, settings)
+        if job.status != "completed":
+            raise ReconstructionJobError(
+                f"Geometry validation requires a completed reconstruction (current status: '{job.status}').",
+                status_code=409,
+                code="job_not_completed",
+            )
+        model_dir = self._job_dir(settings.models_storage_dir, reconstruction_id)
+        try:
+            report = validate_reconstruction_geometry(
+                job=job,
+                model_dir=model_dir,
+                artifact_kind=request.artifact_kind,
+                measurements=request.measurements,
+            )
+        except GeometryProcessingError as exc:
+            raise ReconstructionJobError(exc.message, status_code=exc.status_code, code=exc.code) from exc
+
+        report_path = (model_dir / "validation_report.json").resolve()
+        if report_path.parent == model_dir:
+            with self._lock:
+                report_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+
+        updated = job.model_copy(update={"validation_report": report})
+        return self._save_job(settings, updated)
+
+    def get_validation_report(
+        self,
+        reconstruction_id: str,
+        settings: Settings,
+    ) -> EngineeringValidationReport:
+        job = self.get_job(reconstruction_id, settings)
+        if job.validation_report is None:
+            raise ReconstructionJobError(
+                "No geometry validation report has been generated for this reconstruction yet.",
+                status_code=404,
+                code="validation_report_not_found",
+            )
+        return job.validation_report
+
+    def generate_validation_pdf(
+        self,
+        reconstruction_id: str,
+        settings: Settings,
+    ) -> bytes:
+        report = self.get_validation_report(reconstruction_id, settings)
+        return generate_validation_pdf_bytes(report)
 
 
 reconstruction_manager = ReconstructionManager()

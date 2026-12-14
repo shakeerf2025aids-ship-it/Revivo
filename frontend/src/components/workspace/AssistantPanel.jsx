@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { analyzeProductImage } from '../../services/api'
 import StatusBadge from '../common/StatusBadge'
+import GeometryValidationSection from './GeometryValidationSection'
 import ReconstructionSection from './ReconstructionSection'
 
 const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png'])
@@ -790,6 +791,11 @@ export default function AssistantPanel({
           onReconstructionChange={onReconstructionChange}
           reconstruction={reconstruction}
           singleImageFile={selectedFile}
+        />
+        <GeometryValidationSection
+          onNotice={onNotice}
+          onReconstructionChange={onReconstructionChange}
+          reconstruction={reconstruction}
         />
         <EngineeringRequirements onNotice={onNotice} />
         <Recommendations />

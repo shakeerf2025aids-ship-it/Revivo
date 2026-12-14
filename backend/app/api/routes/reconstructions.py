@@ -8,13 +8,15 @@ from fastapi import (
     Query,
     UploadFile,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import Settings, get_settings
 from app.schemas.reconstruction import (
+    EngineeringValidationReport,
     GeometryMetadataResponse,
+    GeometryValidationRequest,
     IntermediateCleanupResponse,
     ModelFormat,
     MultiViewOptions,
@@ -271,6 +273,77 @@ async def calibrate_reconstruction(
             status_code=exc.status_code,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
+
+
+@router.post("/{reconstruction_id}/validate", response_model=ReconstructionResponse)
+async def validate_reconstruction(
+    reconstruction_id: str,
+    request: GeometryValidationRequest,
+    settings: Settings = Depends(get_settings),
+) -> ReconstructionResponse:
+    try:
+        return await run_in_threadpool(
+            reconstruction_manager.validate_job,
+            reconstruction_id=reconstruction_id,
+            request=request,
+            settings=settings,
+        )
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+
+@router.get("/{reconstruction_id}/validation-report", response_model=EngineeringValidationReport)
+def get_validation_report(
+    reconstruction_id: str,
+    download: bool = Query(default=False),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    try:
+        report = reconstruction_manager.get_validation_report(reconstruction_id, settings)
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+    if download:
+        return Response(
+            content=report.model_dump_json(indent=2),
+            media_type="application/json",
+            headers={
+                "Content-Disposition": f'attachment; filename="rivivo_validation_{reconstruction_id[:8]}.json"'
+            },
+        )
+    return report
+
+
+@router.get("/{reconstruction_id}/validation-report.pdf")
+async def download_validation_report_pdf(
+    reconstruction_id: str,
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    try:
+        pdf_bytes = await run_in_threadpool(
+            reconstruction_manager.generate_validation_pdf,
+            reconstruction_id=reconstruction_id,
+            settings=settings,
+        )
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="rivivo_validation_{reconstruction_id[:8]}.pdf"'
+        },
+    )
 
 
 @router.patch("/{reconstruction_id}/assumptions", response_model=ReconstructionResponse)

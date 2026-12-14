@@ -232,3 +232,16 @@ export async function calibrateReconstruction(reconstructionId, payload) {
     throw extractApiError(error, 'Failed to apply physical scale calibration.')
   }
 }
+
+export async function validateReconstructionGeometry(reconstructionId, payload) {
+  try {
+    const response = await api.post(
+      `/api/reconstructions/${reconstructionId}/validate`,
+      payload,
+      { timeout: 60000 },
+    )
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Engineering geometry validation failed.')
+  }
+}
