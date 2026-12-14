@@ -14,7 +14,8 @@ from app.schemas.fea import (
     FEARegionSelectionResponse,
 )
 from app.services.fea_service import build_fea_preflight, get_fea_capabilities
-from app.services.fea_solver_service import run_fea_solver\nfrom app.services.fea_region_service import get_region_selection, save_region_selection
+from app.services.fea_solver_service import run_fea_solver
+from app.services.fea_region_service import get_region_selection, save_region_selection
 from app.services.fea_mesh_audit_service import audit_cad_surface_mesh
 from app.services.fea_volume_mesh_service import probe_gmsh
 from app.services.fea_tetrahedral_service import (
