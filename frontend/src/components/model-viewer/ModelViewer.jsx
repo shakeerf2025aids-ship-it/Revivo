@@ -248,6 +248,7 @@ export default function ModelViewer({
     Boolean(reconstruction?.model_file_url || reconstruction?.local_blob_url)
 
   const hasActiveModel = hasArtifactUrl || hasCompletedRecon
+  const hasParametricConcept = Boolean(redesigned && reconstruction?.status === 'completed' && reconstruction?.mode === 'single_image_approx' && reconstruction?.editable_assumptions?.profile_type === 'l_bracket')
 
   const hasReconstructedGlb = hasArtifactUrl
     ? activeArtifact.model_format === 'glb'
@@ -310,8 +311,10 @@ export default function ModelViewer({
     reconstruction?.scale_calibration_status === 'calibrated'
       ? `${reconstruction.scale_calibration_status} · ${reconstruction.model_units}`
       : 'uncalibrated (arbitrary_model_units)'
-  const subtitle = !hasActiveModel
-    ? 'Illustrative · not to scale'
+  const subtitle = hasParametricConcept
+    ? 'Parametric concept · assumption-based · not verified'
+    : !hasActiveModel
+      ? 'Illustrative · not to scale'
     : isLocalPlyPreview
       ? 'Local PLY preview · uncalibrated'
       : isSyntheticFixture
@@ -332,8 +335,10 @@ export default function ModelViewer({
                   ? `Sparse point cloud · ${unitNote}`
                   : `Approximate mesh · ${unitNote}`
 
-  const caption = !hasActiveModel
-    ? `${redesigned ? 'AI REDESIGNED DESIGN' : 'ORIGINAL DESIGN'} · SAMPLE MODEL`
+  const caption = hasParametricConcept
+    ? 'PARAMETRIC L-BRACKET CONCEPT · USER ASSUMPTIONS · NOT MANUFACTURING-READY'
+    : !hasActiveModel
+      ? `${redesigned ? 'AI REDESIGNED DESIGN' : 'ORIGINAL DESIGN'} · SAMPLE MODEL`
     : isLocalPlyPreview
       ? `LOCAL PLY PREVIEW · UNCALIBRATED${loadStatus.parsedStats ? ` · ${loadStatus.parsedStats.vertexCount} VERTS / ${loadStatus.parsedStats.faceCount} FACES` : ''}`
       : isSyntheticFixture
@@ -403,7 +408,7 @@ export default function ModelViewer({
           ) : hasReconstructedPly ? (
             <ReconstructedPlyPointCloud modelUrl={modelUrl} onLoadStatus={setLoadStatus} />
           ) : (
-            <BracketModel redesigned={redesigned} />
+            <BracketModel redesigned={redesigned} assumptions={hasParametricConcept ? reconstruction.editable_assumptions : null} />
           )}
           {gridEnabled && (
             <Grid
