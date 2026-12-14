@@ -12,6 +12,8 @@ import {
   generateFEATetrahedralMesh,
   getFEACapabilities,
   getFEAReadiness,
+  getFEARegionSelection,
+  saveFEARegionSelection,
   getFEAVolumeMeshCapabilities,
   runFEAPreflight,
 } from '../../services/api'
@@ -68,6 +70,10 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
   const [meshing, setMeshing] = useState(false)
   const [solving, setSolving] = useState(false)
   const [probing, setProbing] = useState(true)
+  const [loadNodeText, setLoadNodeText] = useState('')
+  const [supportNodeText, setSupportNodeText] = useState('')
+  const [regionSelection, setRegionSelection] = useState(null)
+  const [regionBusy, setRegionBusy] = useState(false)
 
   const refreshReadiness = useCallback(async (recId) => {
     if (!recId) {
@@ -103,8 +109,16 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
     setSurfaceAudit(null)
     setTetMeshResult(null)
     setSolveResult(null)
+    setRegionSelection(null)
+    setLoadNodeText('')
+    setSupportNodeText('')
     if (reconstruction?.reconstruction_id && reconstruction?.status === 'completed') {
       refreshReadiness(reconstruction.reconstruction_id)
+      getFEARegionSelection(reconstruction.reconstruction_id).then((saved) => {
+        setRegionSelection(saved)
+        setLoadNodeText(saved.load_node_ids.join(', '))
+        setSupportNodeText(saved.support_node_ids.join(', '))
+      }).catch(() => setRegionSelection(null))
     } else {
       setReadiness(null)
     }
@@ -173,6 +187,59 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
       setError(err.message || 'Tetrahedral volume mesh generation failed.')
     } finally {
       setMeshing(false)
+    }
+  }
+
+
+  function parseNodeIds(raw) {
+    const tokens = raw.split(/[\\s,;]+/).filter(Boolean)
+    if (!tokens.length || tokens.some((token) => !/^\\d+$/.test(token))) {
+      throw new Error('Enter one or more positive original Gmsh node IDs, separated by commas or spaces.')
+    }
+    const ids = tokens.map(Number)
+    if (ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+      throw new Error('Node IDs must be positive safe integers.')
+    }
+    if (new Set(ids).size !== ids.length) {
+      throw new Error('Remove duplicate node IDs from each region.')
+    }
+    return ids
+  }
+
+  async function handleSaveRegions() {
+    if (!reconstruction?.reconstruction_id || !readiness?.msh_sha256 || !readiness?.source_stl_sha256) return
+    setError('')
+    setRegionBusy(true)
+    try {
+      const saved = await saveFEARegionSelection(reconstruction.reconstruction_id, {
+        msh_sha256: readiness.msh_sha256,
+        source_stl_sha256: readiness.source_stl_sha256,
+        load_node_ids: parseNodeIds(loadNodeText),
+        support_node_ids: parseNodeIds(supportNodeText),
+      })
+      setRegionSelection(saved)
+      onNotice?.('Explicit mesh node regions saved. Solver remains blocked pending engineering review.')
+    } catch (err) {
+      setError(err.message || 'Unable to save mesh regions.')
+    } finally {
+      setRegionBusy(false)
+    }
+  }
+
+  async function handleReloadRegions() {
+    if (!reconstruction?.reconstruction_id) return
+    setRegionBusy(true)
+    setError('')
+    try {
+      const saved = await getFEARegionSelection(reconstruction.reconstruction_id)
+      setRegionSelection(saved)
+      setLoadNodeText(saved.load_node_ids.join(', '))
+      setSupportNodeText(saved.support_node_ids.join(', '))
+    } catch (err) {
+      setRegionSelection(null)
+      setError(err.message || 'No current saved region selection is available.')
+    } finally {
+      setRegionBusy(false)
     }
   }
 
@@ -326,7 +393,39 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
             </button>
           </div>
 
-          {surfaceAudit && (
+
+          <div className="ws-subblock ws-fea-region-editor">
+            <div className="ws-subblock-head">
+              <strong>Explicit Mesh Region Mapping</strong>
+              <StatusBadge tone={regionSelection ? 'saved' : 'pending'}>{regionSelection ? 'SAVED' : 'NOT MAPPED'}</StatusBadge>
+            </div>
+            <p className="ws-muted-note">
+              Enter original Gmsh node IDs from a trusted mesh inspection workflow. This is a manual node-set editor, not a graphical 3D face picker. Do not guess IDs.
+            </p>
+            <label className="ws-fea-field">
+              <span>Load region node IDs</span>
+              <textarea value={loadNodeText} onChange={(event) => setLoadNodeText(event.target.value)} placeholder="Example: 120, 124, 128" rows={3} />
+            </label>
+            <label className="ws-fea-field">
+              <span>Support region node IDs</span>
+              <textarea value={supportNodeText} onChange={(event) => setSupportNodeText(event.target.value)} placeholder="Example: 10, 14, 18" rows={3} />
+            </label>
+            <p className="ws-muted-note">
+              Mesh identity: {readiness?.msh_sha256 ? readiness.msh_sha256.slice(0, 16) + '…' : 'Unavailable'} · Source STL: {readiness?.source_stl_sha256 ? readiness.source_stl_sha256.slice(0, 16) + '…' : 'Unavailable'}
+            </p>
+            <div className="ws-export-row">
+              <button className="ws-primary-button" disabled={regionBusy || readiness?.tetrahedral_mesh_validation_status !== 'VALIDATED' || !readiness?.msh_sha256 || !readiness?.source_stl_sha256} onClick={handleSaveRegions} type="button">
+                {regionBusy ? <LoaderCircle className="ws-spin" size={14} /> : null} Save Node Regions
+              </button>
+              <button className="ws-subtle-button" disabled={regionBusy} onClick={handleReloadRegions} type="button">Reload Saved Regions</button>
+            </div>
+            {regionSelection && (
+              <p className="ws-muted-note" role="status">
+                Saved {regionSelection.load_node_ids.length} load node(s) and {regionSelection.support_node_ids.length} support node(s). Solver remains blocked until the physical meaning of these regions is independently reviewed.
+              </p>
+            )}
+          </div>
+\n          {surfaceAudit && (
             <p className="ws-muted-note" style={{ marginTop: 6 }}>
               Surface Audit: <strong>{surfaceAudit.status}</strong> ({surfaceAudit.face_count} faces, watertight: {surfaceAudit.watertight ? 'Yes' : 'No'})
             </p>
