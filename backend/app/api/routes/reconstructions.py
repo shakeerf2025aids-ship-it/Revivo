@@ -37,6 +37,7 @@ from app.services.mesh_service import (
     create_synthetic_ply_fixture,
     get_geometry_capabilities,
 )
+from app.services.cad_service import write_parameterized_bracket_scad
 from app.services.preprocessing_service import preprocess_reconstruction_images
 from app.services.reconstruction_manager import ReconstructionJobError, reconstruction_manager
 from app.utils.file_validation import FileValidationError
@@ -192,6 +193,57 @@ def get_reconstruction_status(
             status_code=exc.status_code,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
+
+
+@router.get("/{reconstruction_id}/cad-source")
+def download_parameterized_cad_source(
+    reconstruction_id: str,
+    settings: Settings = Depends(get_settings),
+) -> FileResponse:
+    """Download editable OpenSCAD concept source for a completed single-image bracket job."""
+    try:
+        job = reconstruction_manager.get_job(reconstruction_id, settings)
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+    if job.status != "completed":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "reconstruction_not_completed",
+                "message": "CAD source is available only after reconstruction has completed.",
+            },
+        )
+    if job.mode != "single_image_approx" or job.editable_assumptions is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "cad_assumptions_unavailable",
+                "message": "This reconstruction does not contain editable single-image bracket assumptions.",
+            },
+        )
+
+    output_path = (
+        settings.models_storage_dir
+        / reconstruction_id
+        / "revivo_parametric_bracket.scad"
+    )
+    try:
+        cad_path = write_parameterized_bracket_scad(job.editable_assumptions, output_path)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_cad_assumptions", "message": str(exc)},
+        ) from exc
+
+    return FileResponse(
+        path=cad_path,
+        media_type="application/x-openscad",
+        filename=f"revivo_bracket_{reconstruction_id[:8]}.scad",
+    )
 
 
 @router.get("/{reconstruction_id}/geometry", response_model=GeometryMetadataResponse)
