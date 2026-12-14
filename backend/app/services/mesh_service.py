@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -37,41 +38,70 @@ def is_open3d_available() -> bool:
         return False
 
 
-def is_colmap_available(settings: Settings | None = None) -> bool:
+def _colmap_executable(settings: Settings | None = None) -> str:
     active = settings or get_settings()
-    executable = (active.colmap_executable or "colmap").strip()
+    return (active.colmap_executable or "colmap").strip().strip('"')
+
+
+def is_colmap_available(settings: Settings | None = None) -> bool:
+    """Return whether the configured COLMAP executable or launcher exists.
+
+    This is a presence check only. A separate version/help invocation verifies
+    that Windows Application Control permits the binary to execute.
+    """
+    executable = _colmap_executable(settings)
+    if not executable:
+        return False
     if Path(executable).is_file():
         return True
     return shutil.which(executable) is not None
 
 
+def _colmap_help_command(executable: str) -> list[str]:
+    """Build a safe, non-shell command for COLMAP.exe or a Windows batch launcher."""
+    suffix = Path(executable).suffix.lower()
+    if os.name == "nt" and suffix in {".bat", ".cmd"}:
+        command_processor = os.environ.get("COMSPEC", "cmd.exe")
+        quoted_command = subprocess.list2cmdline([executable, "-h"])
+        return [command_processor, "/d", "/c", quoted_command]
+    return [executable, "-h"]
+
+
 def get_colmap_version(settings: Settings | None = None) -> str | None:
+    """Run COLMAP help/version output; return None if execution is blocked or fails."""
     if not is_colmap_available(settings):
         return None
-    active = settings or get_settings()
-    executable = (active.colmap_executable or "colmap").strip()
+
+    executable = _colmap_executable(settings)
     try:
         proc = subprocess.run(
-            [executable, "-h"],
+            _colmap_help_command(executable),
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=15,
             check=False,
         )
-        combined = (proc.stdout or proc.stderr or "").strip()
-        first_line = combined.splitlines()[0].strip() if combined else ""
-        return first_line[:120] if first_line else "COLMAP available"
-    except Exception:
+        combined = "\n".join(part for part in (proc.stdout, proc.stderr) if part).strip()
+        if proc.returncode != 0 or not combined:
+            return None
+
+        for line in combined.splitlines():
+            normalized = line.strip()
+            if normalized:
+                return normalized[:160]
+        return "COLMAP available"
+    except (OSError, subprocess.SubprocessError):
+        # Includes missing launchers, execution-policy blocks, and timeouts.
         return None
 
 
 def get_geometry_capabilities(settings: Settings | None = None) -> ReconstructionCapabilities:
-    colmap_ok = is_colmap_available(settings)
+    colmap_version = get_colmap_version(settings)
     return ReconstructionCapabilities(
         trimesh_available=True,
         open3d_available=is_open3d_available(),
-        colmap_available=colmap_ok,
-        colmap_version=get_colmap_version(settings) if colmap_ok else None,
+        colmap_available=colmap_version is not None,
+        colmap_version=colmap_version,
         supported_export_formats=["glb", "stl", "ply"],
     )
 
@@ -235,7 +265,6 @@ def cleanup_mesh(mesh: trimesh.Trimesh) -> tuple[trimesh.Trimesh, MeshCleanupRep
     validate_geometry(cleaned)
 
     merged_vertices = max(0, initial_vertices - int(len(cleaned.vertices)))
-    # Ensure face loss accounting stays non-negative if faces collapsed during vertex merge.
     if len(cleaned.faces) < initial_faces and (removed_duplicates + removed_degenerate) == 0:
         removed_degenerate = initial_faces - int(len(cleaned.faces))
 
