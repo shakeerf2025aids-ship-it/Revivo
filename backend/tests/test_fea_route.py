@@ -66,6 +66,28 @@ class FEARouteTests(unittest.TestCase):
         response = self.client.post("/api/fea/preflight", json=payload)
         self.assertEqual(response.status_code, 422)
 
+    def test_readiness_endpoint_returns_structured_status(self):
+        from app.schemas.fea import FEAEngineeringReadinessResponse
+
+        mock_readiness = FEAEngineeringReadinessResponse(
+            status="NOT_AVAILABLE",
+            reconstruction_id="a" * 32,
+            source_geometry_validation_status="PASS",
+            scale_calibrated=True,
+            model_units="millimeters",
+            surface_mesh_audit_status="SURFACE_MESH_AUDITED",
+            tetrahedral_mesh_generation_status="NOT_AVAILABLE",
+            tetrahedral_mesh_validation_status="NOT_AVAILABLE",
+            mesher_available=False,
+            blockers=["Gmsh unavailable"],
+            warnings=[],
+        )
+        with patch("app.api.routes.fea.build_fea_engineering_readiness", return_value=mock_readiness):
+            response = self.client.get(f"/api/fea/readiness/{'a' * 32}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "NOT_AVAILABLE")
+        self.assertFalse(response.json()["structural_safety_verified"])
+
 
 if __name__ == "__main__":
     unittest.main()

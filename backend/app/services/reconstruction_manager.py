@@ -664,6 +664,13 @@ class ReconstructionManager:
             )
         except GeometryProcessingError as exc:
             raise ReconstructionJobError(exc.message, status_code=exc.status_code, code=exc.code) from exc
+        for stale_fea in (
+            model_dir / "fea_volume_mesh.msh",
+            model_dir / "fea_volume_mesh.geo",
+            model_dir / "fea_volume_mesh_report.json",
+            model_dir / "fea_solve_result.json",
+        ):
+            stale_fea.unlink(missing_ok=True)
         cad_spec = (
             build_canonical_bracket_spec(
                 calibrated.editable_assumptions,
@@ -758,6 +765,13 @@ class ReconstructionManager:
             )
 
         model_dir = self._job_dir(settings.models_storage_dir, reconstruction_id)
+        for stale_fea in (
+            model_dir / "fea_volume_mesh.msh",
+            model_dir / "fea_volume_mesh.geo",
+            model_dir / "fea_volume_mesh_report.json",
+            model_dir / "fea_solve_result.json",
+        ):
+            stale_fea.unlink(missing_ok=True)
         try:
             has_calibration = job.editable_assumptions.calibrated_base_length_mm is not None
             apply_cal = bool(

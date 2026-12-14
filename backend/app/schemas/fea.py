@@ -3,6 +3,9 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
+FEAReadinessStatus = Literal["NOT_AVAILABLE", "NOT_READY", "GENERATED", "VALIDATED"]
+
+
 class FEAAnalysisRequest(BaseModel):
     """User-supplied inputs for a future linear-static FEA run.
 
@@ -21,6 +24,9 @@ class FEAAnalysisRequest(BaseModel):
     load_description: str = Field(min_length=5, max_length=500)
     support_description: str = Field(min_length=5, max_length=500)
     analysis_type: Literal["linear_static"] = "linear_static"
+    confirm_material_properties: bool = False
+    confirm_loads: bool = False
+    confirm_supports: bool = False
 
     @field_validator("material_name", "load_description", "support_description", mode="before")
     @classmethod
@@ -46,7 +52,7 @@ class SolverCapability(BaseModel):
 class FEACapabilitiesResponse(BaseModel):
     freecad: SolverCapability
     calculix: SolverCapability
-    analysis_supported: Literal[False] = False
+    analysis_supported: bool = False
     status: Literal["AVAILABLE", "PARTIALLY_AVAILABLE", "NOT_AVAILABLE"]
 
 
@@ -60,11 +66,6 @@ class FEAPreflightResponse(BaseModel):
     warnings: list[str]
     structural_safety_verified: Literal[False] = False
     manufacturing_ready: Literal[False] = False
-
-
-from typing import Literal
-
-from pydantic import BaseModel
 
 
 class FEASurfaceMeshAuditResponse(BaseModel):
@@ -105,8 +106,30 @@ class FEAVolumeMesherCapabilityResponse(BaseModel):
     manufacturing_ready: Literal[False] = False
 
 
+class TetrahedralQualityDistribution(BaseModel):
+    """Distribution of element quality using signed volume-to-edge ratio and radius ratio.
+
+    Signed volume-to-edge ratio (det(J) / max_edge^3) is an element screening ratio,
+    not a standard scaled Jacobian metric.
+    """
+
+    metric_name: str = "signed_volume_edge_ratio (det(J)/max_edge^3)"
+    min: float | None = None
+    p10: float | None = None
+    median: float | None = None
+    mean: float | None = None
+    max: float | None = None
+    radius_ratio_min: float | None = None
+    radius_ratio_mean: float | None = None
+    inverted_count: int = 0
+    zero_volume_count: int = 0
+    poor_count: int = 0
+    acceptable_count: int = 0
+    good_count: int = 0
+
+
 class FEATetrahedralMeshResponse(BaseModel):
-    status: Literal["GENERATED", "NOT_READY", "NOT_AVAILABLE"]
+    status: FEAReadinessStatus
     reconstruction_id: str
     mesher: Literal["gmsh"] = "gmsh"
     mesher_version: str | None = None
@@ -114,12 +137,74 @@ class FEATetrahedralMeshResponse(BaseModel):
     node_count: int = 0
     tetrahedron_count: int = 0
     inverted_or_degenerate_count: int = 0
+    inverted_count: int = 0
+    zero_volume_count: int = 0
+    duplicate_element_count: int = 0
+    duplicate_node_reference_count: int = 0
+    missing_node_reference_count: int = 0
+    non_finite_coordinate_count: int = 0
+    extreme_dimension_count: int = 0
+    connected_volume_regions: int = 0
+    unused_node_count: int = 0
+    min_edge_length: float | None = None
+    max_edge_length: float | None = None
+    max_edge_aspect_ratio: float | None = None
     minimum_signed_volume_edge_ratio: float | None = None
     mean_signed_volume_edge_ratio: float | None = None
+    minimum_radius_ratio: float | None = None
+    mean_radius_ratio: float | None = None
+    quality_distribution: TetrahedralQualityDistribution | None = None
+    source_stl_sha256: str | None = None
+    msh_sha256: str | None = None
+    validation_passed: bool = False
     model_units: str
     source_scale_calibrated: bool
     blockers: list[str]
     warnings: list[str]
     solver_run: Literal[False] = False
+    structural_safety_verified: Literal[False] = False
+    manufacturing_ready: Literal[False] = False
+
+
+class FEAEngineeringReadinessResponse(BaseModel):
+    status: FEAReadinessStatus
+    reconstruction_id: str
+    source_geometry_validation_status: str
+    scale_calibrated: bool
+    model_units: str
+    surface_mesh_audit_status: str
+    surface_mesh_audit: FEASurfaceMeshAuditResponse | None = None
+    tetrahedral_mesh_generation_status: FEAReadinessStatus
+    tetrahedral_mesh_validation_status: Literal["NOT_AVAILABLE", "NOT_READY", "VALIDATED"]
+    mesher_available: bool
+    mesher_version: str | None = None
+    node_count: int = 0
+    tetrahedron_count: int = 0
+    connected_volume_regions: int = 0
+    minimum_signed_volume_edge_ratio: float | None = None
+    mean_signed_volume_edge_ratio: float | None = None
+    minimum_radius_ratio: float | None = None
+    mean_radius_ratio: float | None = None
+    quality_distribution: TetrahedralQualityDistribution | None = None
+    blockers: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    structural_safety_verified: Literal[False] = False
+    manufacturing_ready: Literal[False] = False
+
+
+class FEASolveResponse(BaseModel):
+    status: Literal["NOT_AVAILABLE", "NOT_READY", "SOLVED", "FAILED"]
+    reconstruction_id: str
+    analysis_type: Literal["linear_static"] = "linear_static"
+    solver_used: str | None = None
+    solver_version: str | None = None
+    prerequisites_satisfied: bool = False
+    solver_run: bool = False
+    input_deck_file: str | None = None
+    result_file: str | None = None
+    max_displacement_mm: float | None = None
+    max_von_mises_stress_mpa: float | None = None
+    blockers: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
     structural_safety_verified: Literal[False] = False
     manufacturing_ready: Literal[False] = False

@@ -13,7 +13,9 @@ from app.core.config import Settings
 from app.services.fea_tetrahedral_service import (
     _read_msh2_tetrahedra,
     _signed_volume_edge_ratios,
+    build_fea_engineering_readiness,
     generate_tetrahedral_mesh,
+    validate_tetrahedral_mesh,
 )
 from unittest.mock import patch, Mock
 
@@ -274,12 +276,17 @@ $EndElements
             return Mock(returncode=0, stdout="mesh complete", stderr="")
 
         result, mesh_dir = self._run_service(fake_run)
-        self.assertEqual(result.status, "GENERATED")
+        self.assertEqual(result.status, "VALIDATED")
+        self.assertTrue(result.validation_passed)
         self.assertEqual(result.node_count, 4)
         self.assertEqual(result.tetrahedron_count, 1)
+        self.assertEqual(result.connected_volume_regions, 1)
+        self.assertIsNotNone(result.quality_distribution)
+        self.assertIn("signed_volume_edge_ratio", result.quality_distribution.metric_name)
         self.assertFalse(result.solver_run)
         self.assertFalse(result.structural_safety_verified)
         self.assertTrue((mesh_dir / "fea_volume_mesh.geo").is_file())
+        self.assertTrue((mesh_dir / "fea_volume_mesh_report.json").is_file())
 
     def test_service_reports_gmsh_nonzero_exit(self):
         def fake_run(command, **kwargs):
@@ -317,3 +324,177 @@ $EndElements
         result, _ = self._run_service(fake_run, preexisting_output=True)
         self.assertEqual(result.status, "NOT_READY")
         self.assertIn("Gmsh failed", result.blockers[0])
+
+    def test_service_handles_missing_output_despite_zero_exit(self):
+        def fake_run(command, **kwargs):
+            return Mock(returncode=0, stdout="finished without writing", stderr="")
+
+        result, mesh_dir = self._run_service(fake_run)
+        self.assertEqual(result.status, "NOT_READY")
+        self.assertIn("failed", result.blockers[0])
+        self.assertFalse((mesh_dir / "fea_volume_mesh.msh").exists())
+
+    def test_service_rejects_and_removes_disconnected_volume_mesh(self):
+        disconnected_msh = """$MeshFormat
+2.2 0 8
+$EndMeshFormat
+$Nodes
+8
+1 0 0 0
+2 1 0 0
+3 0 1 0
+4 0 0 1
+5 5 0 0
+6 6 0 0
+7 5 1 0
+8 5 0 1
+$EndNodes
+$Elements
+2
+1 4 0 1 2 3 4
+2 4 0 5 6 7 8
+$EndElements
+"""
+
+        def fake_run(command, **kwargs):
+            output = Path(command[command.index("-o") + 1])
+            output.write_text(disconnected_msh, encoding="utf-8")
+            return Mock(returncode=0, stdout="ok", stderr="")
+
+        result, mesh_dir = self._run_service(fake_run)
+        self.assertEqual(result.status, "NOT_READY")
+        self.assertEqual(result.connected_volume_regions, 2)
+        self.assertFalse((mesh_dir / "fea_volume_mesh.msh").exists())
+        self.assertTrue(any("disconnected" in b for b in result.blockers))
+
+
+class TetrahedralMeshValidationAndReadinessTests(unittest.TestCase):
+    def test_regular_tetrahedron_radius_ratio_and_distribution(self):
+        points = np.asarray(
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.5, np.sqrt(3.0) / 2.0, 0.0],
+                [0.5, np.sqrt(3.0) / 6.0, np.sqrt(2.0 / 3.0)],
+            ],
+            dtype=float,
+        )
+        cells = np.asarray([[0, 1, 2, 3]], dtype=int)
+        res = validate_tetrahedral_mesh(points, cells)
+        self.assertEqual(res.status, "VALIDATED")
+        self.assertTrue(res.validation_passed)
+        self.assertAlmostEqual(res.minimum_radius_ratio, 1.0, places=6)
+        self.assertEqual(res.connected_volume_regions, 1)
+        self.assertEqual(res.quality_distribution.good_count, 1)
+
+    def test_detects_zero_volume_inverted_duplicate_and_unused_nodes(self):
+        points = np.asarray(
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.5, 0.5, 0.0],  # coplanar -> zero volume with 0,1,2
+                [9.0, 9.0, 9.0],  # unused orphan node
+            ],
+            dtype=float,
+        )
+        cells = np.asarray(
+            [
+                [0, 1, 2, 3],  # positive
+                [0, 2, 1, 3],  # duplicate sorted tuple + inverted!
+                [0, 1, 2, 4],  # zero volume
+            ],
+            dtype=int,
+        )
+        res = validate_tetrahedral_mesh(points, cells)
+        self.assertEqual(res.status, "NOT_READY")
+        self.assertEqual(res.inverted_count, 1)
+        self.assertEqual(res.zero_volume_count, 1)
+        self.assertEqual(res.duplicate_element_count, 1)
+        self.assertEqual(res.unused_node_count, 1)
+
+    def test_detects_non_finite_missing_duplicate_node_refs_and_extreme_dimensions(self):
+        bad_pts = np.asarray([[0, 0, 0], [np.nan, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
+        res1 = validate_tetrahedral_mesh(bad_pts, np.asarray([[0, 1, 2, 3]]))
+        self.assertEqual(res1.status, "NOT_READY")
+        self.assertEqual(res1.non_finite_coordinate_count, 1)
+
+        ok_pts = np.asarray([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
+        res2 = validate_tetrahedral_mesh(ok_pts, np.asarray([[0, 1, 2, 99]]))
+        self.assertEqual(res2.status, "NOT_READY")
+        self.assertEqual(res2.missing_node_reference_count, 1)
+
+        res3 = validate_tetrahedral_mesh(ok_pts, np.asarray([[0, 1, 1, 3]]))
+        self.assertEqual(res3.status, "NOT_READY")
+        self.assertEqual(res3.duplicate_node_reference_count, 1)
+
+        tiny_pts = np.asarray([[0, 0, 0], [1e-12, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
+        res4 = validate_tetrahedral_mesh(tiny_pts, np.asarray([[0, 1, 2, 3]]))
+        self.assertEqual(res4.status, "NOT_READY")
+        self.assertEqual(res4.extreme_dimension_count, 1)
+
+    def test_unused_node_returns_generated_status_until_clean(self):
+        points = np.asarray(
+            [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [2, 2, 2]],
+            dtype=float,
+        )
+        res = validate_tetrahedral_mesh(points, np.asarray([[0, 1, 2, 3]]))
+        self.assertEqual(res.status, "GENERATED")
+        self.assertFalse(res.validation_passed)
+        self.assertEqual(res.unused_node_count, 1)
+
+    def test_readiness_reporting_lifecycle_from_not_available_to_validated(self):
+        from types import SimpleNamespace
+        import trimesh
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job_dir = root / "models" / ("c" * 32)
+            job_dir.mkdir(parents=True)
+            stl_path = job_dir / "revivo_parametric_bracket.stl"
+            trimesh.creation.box(extents=[10, 10, 10]).export(stl_path)
+            settings = Settings(models_storage_dir=root / "models")
+            job = SimpleNamespace(
+                cad_report=SimpleNamespace(
+                    geometry_validation_status="PASS",
+                    stl_export_status="PASS",
+                    scale_calibrated=True,
+                    units="millimeters",
+                ),
+                mode="multi_view_photogrammetry",
+                model_units="millimeters",
+                is_synthetic_test_fixture=False,
+            )
+            with (
+                patch("app.services.fea_tetrahedral_service.reconstruction_manager.get_job", return_value=job),
+                patch("app.services.fea_mesh_audit_service.reconstruction_manager.get_job", return_value=job),
+                patch("app.services.fea_mesh_audit_service.reconstruction_manager.resolve_cad_stl_file", return_value=stl_path),
+                patch("app.services.fea_tetrahedral_service.reconstruction_manager.resolve_cad_stl_file", return_value=stl_path),
+                patch("app.services.fea_tetrahedral_service.reconstruction_manager._job_dir", return_value=job_dir),
+            ):
+                missing_gmsh = Mock(available=False, error="Gmsh missing", version=None)
+                with patch("app.services.fea_tetrahedral_service.probe_gmsh", return_value=missing_gmsh):
+                    r_unavail = build_fea_engineering_readiness("c" * 32, settings)
+                self.assertEqual(r_unavail.status, "NOT_AVAILABLE")
+                self.assertFalse(r_unavail.structural_safety_verified)
+
+                ok_gmsh = Mock(available=True, error=None, version="4.13.1", resolved_executable="gmsh")
+                with patch("app.services.fea_tetrahedral_service.probe_gmsh", return_value=ok_gmsh):
+                    r_not_ready = build_fea_engineering_readiness("c" * 32, settings)
+                    self.assertEqual(r_not_ready.status, "NOT_READY")
+
+                    def write_ok_msh(cmd, **kwargs):
+                        Path(cmd[cmd.index("-o") + 1]).write_text(
+                            TetrahedralMeshServiceOrchestrationTests.MSH2,
+                            encoding="utf-8",
+                        )
+                        return Mock(returncode=0, stdout="ok", stderr="")
+
+                    with patch("app.services.fea_tetrahedral_service.subprocess.run", side_effect=write_ok_msh):
+                        gen = generate_tetrahedral_mesh("c" * 32, settings)
+                    self.assertEqual(gen.status, "VALIDATED")
+                    r_validated = build_fea_engineering_readiness("c" * 32, settings)
+                    self.assertEqual(r_validated.status, "VALIDATED")
+                    self.assertEqual(r_validated.tetrahedron_count, 1)
+                    self.assertFalse(r_validated.structural_safety_verified)

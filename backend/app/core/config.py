@@ -35,8 +35,12 @@ class Settings(BaseSettings):
     openscad_executable: str = "openscad"
     openscad_timeout_seconds: int = 60
     max_cad_stl_size_bytes: int = 50 * 1024 * 1024  # 50 MB STL limit
+    gmsh_executable: str = "gmsh"
+    gmsh_timeout_seconds: int = 180
+    max_fea_mesh_file_bytes: int = 100 * 1024 * 1024  # 100 MB MSH limit
     freecad_executable: str = "FreeCADCmd"
     calculix_executable: str = "ccx"
+    fea_solver_timeout_seconds: int = 300
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE_PATH,

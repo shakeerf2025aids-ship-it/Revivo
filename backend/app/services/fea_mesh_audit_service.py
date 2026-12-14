@@ -17,7 +17,31 @@ def audit_cad_surface_mesh(
 ) -> FEASurfaceMeshAuditResponse:
     """Audit a rendered CAD STL surface only; never generate or solve a volume mesh."""
     job = reconstruction_manager.get_job(reconstruction_id, settings)
-    stl_path = reconstruction_manager.resolve_cad_stl_file(reconstruction_id, settings)
+    try:
+        stl_path = reconstruction_manager.resolve_cad_stl_file(reconstruction_id, settings)
+    except ReconstructionJobError as exc:
+        if exc.code in {"cad_stl_not_rendered", "cad_stl_export_unavailable", "cad_stl_missing"}:
+            return FEASurfaceMeshAuditResponse(
+                status="NOT_READY",
+                reconstruction_id=reconstruction_id,
+                vertex_count=0,
+                face_count=0,
+                degenerate_face_count=0,
+                connected_components=0,
+                watertight=False,
+                winding_consistent=False,
+                valid_volume=False,
+                volume_model_units_cubed=None,
+                model_units=job.cad_report.units if job.cad_report else job.model_units,
+                scale_calibrated=bool(job.cad_report and job.cad_report.scale_calibrated),
+                blockers=[
+                    exc.message,
+                    "An audited STL surface is not a tetrahedral finite-element volume mesh; tetrahedral meshing and element-quality checks remain required.",
+                ],
+                warnings=[],
+            )
+        raise
+
     mesh = load_mesh(stl_path)
 
     degenerate = int(np.count_nonzero(mesh.area_faces <= 1e-12))
@@ -45,7 +69,9 @@ def audit_cad_surface_mesh(
     if degenerate:
         blockers.append(f"Surface mesh contains {degenerate} degenerate or near-zero-area faces.")
     if components != 1:
-        blockers.append(f"Surface mesh has {components} connected components; exactly one is required for this bracket audit.")
+        blockers.append(
+            f"Surface mesh has {components} connected components; exactly one is required for this bracket audit."
+        )
     if not watertight:
         blockers.append("Surface mesh is not watertight.")
     if not winding:
@@ -55,20 +81,32 @@ def audit_cad_surface_mesh(
     if not job.cad_report or not job.cad_report.scale_calibrated:
         blockers.append("CAD geometry has no confirmed physical scale calibration.")
     if job.mode != "multi_view_photogrammetry":
-        warnings.append("Source reconstruction is not real multi-view photogrammetry; the CAD model may depend on image-derived or user-edited assumptions.")
+        warnings.append(
+            "Source reconstruction is not real multi-view photogrammetry; the CAD model may depend on image-derived or user-edited assumptions."
+        )
     if job.is_synthetic_test_fixture:
         blockers.append("Synthetic test fixtures cannot be used as engineering FEA input.")
-    blockers.append("An audited STL surface is not a tetrahedral finite-element volume mesh; tetrahedral meshing and element-quality checks remain required.")
+    blockers.append(
+        "An audited STL surface is not a tetrahedral finite-element volume mesh; tetrahedral meshing and element-quality checks remain required."
+    )
     blockers.append("Loads and supports have not been mapped to verified mesh node or element sets.")
     blockers.append("No finite-element solver has been run; stress, displacement, and safety factor are unavailable.")
 
-    status = "SURFACE_MESH_AUDITED" if not any(
-        "degenerate" in item or "connected components" in item or "watertight" in item
-        or "winding" in item or "valid enclosed volume" in item
-        or "geometry-validation" in item or "physical scale" in item
-        or "Synthetic test" in item
-        for item in blockers
-    ) else "NOT_READY"
+    status = (
+        "SURFACE_MESH_AUDITED"
+        if not any(
+            "degenerate" in item
+            or "connected components" in item
+            or "watertight" in item
+            or "winding" in item
+            or "valid enclosed volume" in item
+            or "geometry-validation" in item
+            or "physical scale" in item
+            or "Synthetic test" in item
+            for item in blockers
+        )
+        else "NOT_READY"
+    )
 
     volume = abs(float(mesh.volume)) if valid_volume else None
     return FEASurfaceMeshAuditResponse(
