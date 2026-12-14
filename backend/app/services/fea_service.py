@@ -24,19 +24,25 @@ def _probe_executable(configured: str, candidates: tuple[str, ...]) -> SolverCap
         return SolverCapability(available=False, error="Executable not found on PATH or configured path.")
 
     try:
-        result = subprocess.run(
-            [executable, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=8,
-            check=False,
-        )
-        output = (result.stdout or result.stderr).strip()
-        if result.returncode != 0:
+        output = ""
+        last_code = 0
+        for flag in ("--version", "-v"):
+            result = subprocess.run(
+                [executable, flag],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                check=False,
+            )
+            last_code = result.returncode
+            output = (result.stdout or result.stderr or "").strip()
+            if result.returncode == 0:
+                break
+        if last_code != 0:
             return SolverCapability(
                 available=False,
                 executable=executable,
-                error=f"Version probe exited with code {result.returncode}.",
+                error=f"Version probe exited with code {last_code}.",
             )
         return SolverCapability(
             available=True,
@@ -65,6 +71,7 @@ def get_fea_capabilities(settings: Settings) -> FEACapabilitiesResponse:
     return FEACapabilitiesResponse(
         freecad=freecad,
         calculix=calculix,
+        analysis_supported=bool(calculix.available),
         status=status,
     )
 

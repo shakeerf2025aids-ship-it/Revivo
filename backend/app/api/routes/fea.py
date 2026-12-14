@@ -7,10 +7,12 @@ from app.schemas.fea import (
     FEAEngineeringReadinessResponse,
     FEAPreflightResponse,
     FEASurfaceMeshAuditResponse,
+    FEASolveResponse,
     FEAVolumeMesherCapabilityResponse,
     FEATetrahedralMeshResponse,
 )
 from app.services.fea_service import build_fea_preflight, get_fea_capabilities
+from app.services.fea_solver_service import run_fea_solver
 from app.services.fea_mesh_audit_service import audit_cad_surface_mesh
 from app.services.fea_volume_mesh_service import probe_gmsh
 from app.services.fea_tetrahedral_service import (
@@ -76,5 +78,18 @@ def create_tetrahedral_volume_mesh(
     """Generate and audit a Gmsh tetrahedral mesh when the source CAD passes strict gates."""
     try:
         return generate_tetrahedral_mesh(reconstruction_id, settings)
+    except ReconstructionJobError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+
+
+@router.post("/solve/{reconstruction_id}", response_model=FEASolveResponse)
+def execute_fea_solver(
+    reconstruction_id: str,
+    request: FEAAnalysisRequest,
+    settings: Settings = Depends(get_settings),
+) -> FEASolveResponse:
+    """Execute linear-static FEA only when all physical geometry, mesh, confirmation, and solver prerequisites pass."""
+    try:
+        return run_fea_solver(reconstruction_id, request, settings)
     except ReconstructionJobError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc

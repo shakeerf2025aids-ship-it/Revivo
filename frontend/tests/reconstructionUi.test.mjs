@@ -8,11 +8,13 @@ import {
   MAX_FILE_SIZE,
   classifyArtifactBadge,
   deriveCadValidationUiState,
+  deriveFeaReadinessUiState,
   formatDataOriginLabel,
   formatRegisteredViewsSummary,
   formatTuple,
   getCadBadgeTone,
   getExtension,
+  getFeaStatusTone,
   validateImageFile,
 } from '../src/utils/reconstructionHelpers.js'
 
@@ -195,6 +197,59 @@ test('CAD validation panel, Three.js bracket model, and single-canonical API rou
   assert.match(cadPanelSrc, /Not manufacturing-ready/)
 })
 
+test('FEA engineering readiness UI helpers cover NOT_AVAILABLE, NOT_READY, GENERATED, and VALIDATED states', () => {
+  assert.equal(getFeaStatusTone('VALIDATED'), 'saved')
+  assert.equal(getFeaStatusTone('GENERATED'), 'unsaved')
+  assert.equal(getFeaStatusTone('FAILED'), 'failed')
+  assert.equal(getFeaStatusTone('NOT_AVAILABLE'), 'pending')
+  assert.equal(getFeaStatusTone('NOT_READY'), 'pending')
+
+  const rec = { reconstruction_id: 'abc12345', status: 'completed' }
+  const unavail = deriveFeaReadinessUiState({
+    readiness: null,
+    mesherCaps: { available: false, error: 'Gmsh missing' },
+    reconstruction: rec,
+  })
+  assert.equal(unavail.mesherAvailable, false)
+  assert.equal(unavail.overallStatus, 'NOT_AVAILABLE')
+
+  const validated = deriveFeaReadinessUiState({
+    readiness: {
+      status: 'VALIDATED',
+      mesher_available: true,
+      mesher_version: '4.13.1',
+      tetrahedral_mesh_generation_status: 'VALIDATED',
+      tetrahedral_mesh_validation_status: 'VALIDATED',
+      node_count: 140,
+      tetrahedron_count: 420,
+      connected_volume_regions: 1,
+      blockers: [],
+      warnings: [],
+    },
+    mesherCaps: { available: true, version: '4.13.1' },
+    reconstruction: rec,
+  })
+  assert.equal(validated.overallStatus, 'VALIDATED')
+  assert.equal(validated.nodeCount, 140)
+  assert.equal(validated.tetrahedronCount, 420)
+
+  const feaPanelSrc = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/FEAPreflightSection.jsx'),
+    'utf8',
+  )
+  const apiSrc = readFileSync(path.join(frontendRoot, 'src/services/api.js'), 'utf8')
+  assert.match(apiSrc, /\/api\/fea\/readiness\//)
+  assert.match(apiSrc, /\/api\/fea\/solve\//)
+  assert.match(feaPanelSrc, /Mesher availability \(Gmsh\)/)
+  assert.match(feaPanelSrc, /Mesh generation state/)
+  assert.match(feaPanelSrc, /Mesh validation state/)
+  assert.match(feaPanelSrc, /Node count/)
+  assert.match(feaPanelSrc, /Tetrahedron count/)
+  assert.match(feaPanelSrc, /Quality Warnings/)
+  assert.match(feaPanelSrc, /Engineering Readiness Blockers/)
+  assert.match(feaPanelSrc, /Structural safety: NOT VERIFIED/)
+})
+
 test('FEA preflight workspace collects explicit material and load inputs without claiming simulation results', () => {
   const component = readFileSync(
     path.join(frontendRoot, 'src/components/workspace/FEAPreflightSection.jsx'),
@@ -212,7 +267,7 @@ test('FEA preflight workspace collects explicit material and load inputs without
   assert.match(component, /Support \/ constraint description/)
   assert.match(component, /Structural safety: NOT VERIFIED/)
   assert.match(component, /Solver execution: Not run/)
-  assert.match(assistant, /<FEAPreflightSection \/>/)
+  assert.match(assistant, /<FEAPreflightSection[\s\S]*reconstruction=\{reconstruction\}/)
   assert.match(api, /\/api\/fea\/capabilities/)
   assert.match(api, /\/api\/fea\/preflight/)
 })

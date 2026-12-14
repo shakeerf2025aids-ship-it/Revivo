@@ -1,22 +1,21 @@
-# REVIVO FEA preflight foundation
+# REVIVO FEA Pipeline, Gmsh Meshing & Gated Solver Prerequisites
 
 ## Current scope
 
-The initial FEA phase adds a capability probe and a validated input preflight API. It does **not** execute a finite-element solver and does not produce stress, displacement, strain, factor-of-safety, or manufacturing-readiness results.
+REVIVO implements CAD STL surface auditing, gated Gmsh tetrahedral volume meshing (`MSH 2.2` ASCII), 10-point tetrahedral mesh validation, unified engineering readiness reporting (`NOT_AVAILABLE`, `NOT_READY`, `GENERATED`, `VALIDATED`), solver capability probing (`FreeCADCmd` and CalculiX `ccx`), user-confirmed FEA input preflight, and a strict prerequisite-gated solver service (`POST /api/fea/solve/{reconstruction_id}`).
+
+It **never** infers material properties, loads, or boundary supports from a product photograph and **never** claims `structural_safety_verified` or `manufacturing_ready` from an unexecuted or simplified simulation.
 
 ## Endpoints
 
-- `GET /api/fea/capabilities`: probes configured FreeCAD and CalculiX executables.
-- `POST /api/fea/preflight`: validates user-supplied material properties, load vector, and descriptive support/load assumptions.
+- `GET /api/fea/capabilities`: probes configured FreeCAD and CalculiX executables (`--version` / `-v`).
+- `GET /api/fea/volume-mesh/capabilities`: probes configured Gmsh executable (`REVIVO_GMSH_EXECUTABLE` or `GMSH_EXECUTABLE`).
+- `POST /api/fea/mesh-audit/{reconstruction_id}`: audits rendered CAD STL surface geometry (`SURFACE_MESH_AUDITED` or `NOT_READY`).
+- `POST /api/fea/volume-mesh/{reconstruction_id}`: removes stale MSH outputs, generates `fea_volume_mesh.msh` via Gmsh when STL & calibrated units pass, and runs full tetrahedral validation.
+- `GET /api/fea/readiness/{reconstruction_id}`: returns unified engineering readiness status (`NOT_AVAILABLE`, `NOT_READY`, `GENERATED`, `VALIDATED`) with quality metrics, warnings, and blockers.
+- `POST /api/fea/preflight`: validates user-supplied material properties, load vector, and descriptive load/support fields (`NOT_RUN`).
+- `POST /api/fea/solve/{reconstruction_id}`: runs CalculiX linear-static FEA (`SOLVED`, `NOT_READY`, `NOT_AVAILABLE`, `FAILED`) **only** when CAD validation (`PASS`), physical units calibration, validated tetrahedral mesh, explicit `linear_static` type, user confirmations (`confirm_material_properties`, `confirm_loads`, `confirm_supports`), and an operational `ccx` binary are all present.
 
 ## Configuration
 
-Set `FREECAD_EXECUTABLE` and `CALCULIX_EXECUTABLE` in the backend environment when the tools are installed. The defaults are `FreeCADCmd` and `ccx`.
-
-## Input requirements
-
-The caller must supply material name, elastic modulus in MPa, Poisson ratio, yield strength in MPa, and a non-zero force vector in N. Density is optional. Load and support descriptions are required, but descriptive text is not automatically converted into mesh boundary conditions.
-
-## Explicit limitations
-
-Preflight returns `NOT_RUN`. A verified tetrahedral mesh, mesh-quality checks, mapped node/element sets, solver deck generation, solver execution, convergence checks, and result validation are still required before any structural result can be reported. User-entered material properties and boundary conditions are not independently verified.
+Set `GMSH_EXECUTABLE`, `FREECAD_EXECUTABLE`, and `CALCULIX_EXECUTABLE` in `backend/.env` when those tools are installed on the host.
