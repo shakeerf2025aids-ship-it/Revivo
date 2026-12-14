@@ -24,8 +24,9 @@ def _read_msh2_tetrahedra(path: Path) -> tuple[np.ndarray, np.ndarray]:
         raise ValueError("Gmsh output is missing required MSH2 sections.") from exc
 
     mesh_format = lines[mesh_format_start + 1:mesh_format_end]
-    if len(mesh_format) != 1 or not mesh_format[0].split() or mesh_format[0].split()[0] != "2.2":
-        raise ValueError("Only ASCII Gmsh MSH 2.2 files are supported.")
+    fields = mesh_format[0].split() if len(mesh_format) == 1 else []
+    if len(fields) != 3 or fields[0] != "2.2" or fields[1] != "0" or fields[2] != "8":
+        raise ValueError("Only ASCII Gmsh MSH 2.2 files with 8-byte floating-point values are supported.")
     if not (mesh_format_start < node_start < node_end < element_start < element_end):
         raise ValueError("Gmsh MSH2 sections are out of order.")
 
@@ -76,8 +77,8 @@ def _read_msh2_tetrahedra(path: Path) -> tuple[np.ndarray, np.ndarray]:
             element_id, element_type, tag_count = map(int, fields[:3])
         except ValueError as exc:
             raise ValueError("Invalid Gmsh element header.") from exc
-        if element_id <= 0 or element_id in element_ids or tag_count < 0:
-            raise ValueError("Gmsh element IDs must be unique and tag counts non-negative.")
+        if element_id <= 0 or element_id in element_ids or element_type <= 0 or tag_count < 0:
+            raise ValueError("Gmsh element IDs/types must be positive and unique, with non-negative tag counts.")
         element_ids.add(element_id)
         connectivity = fields[3 + tag_count:]
         if len(fields) < 3 + tag_count:
