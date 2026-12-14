@@ -245,3 +245,15 @@ export async function validateReconstructionGeometry(reconstructionId, payload) 
     throw extractApiError(error, 'Engineering geometry validation failed.')
   }
 }
+
+export async function downloadParameterizedCadSource(reconstructionId) {
+  try {
+    const response = await api.get(
+      `/api/reconstructions/${reconstructionId}/cad-source`,
+      { responseType: 'blob', timeout: 30000 },
+    )
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Failed to download parameterized OpenSCAD source.')
+  }
+}
