@@ -397,6 +397,24 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         self.assertIn("inconclusive", details)
 
 
+    def test_overlapping_coplanar_triangles_sharing_vertex_are_detected(self) -> None:
+        mesh = trimesh.Trimesh(
+            vertices=np.asarray(
+                [
+                    [0.0, 0.0, 0.0],
+                    [2.0, 0.0, 0.0],
+                    [0.0, 2.0, 0.0],
+                    [2.0, 2.0, 0.0],
+                ],
+                dtype=np.float64,
+            ),
+            faces=np.asarray([[0, 1, 2], [0, 1, 3]], dtype=np.int64),
+            process=False,
+        )
+        count, details = detect_self_intersections(mesh)
+        self.assertEqual(count, 1)
+        self.assertIn("Detected 1 non-adjacent self-intersecting triangle pair", details)
+
     def test_segment_triangle_predicate_is_stable_across_coordinate_scales(self) -> None:
         # Segment pierces the interior of a triangle at every tested scale.
         for scale in (1e-6, 1.0, 1e6):
