@@ -46,6 +46,16 @@ $EndElements
         self.assertEqual(cells.shape, (1, 4))
         self.assertEqual(set(cells[0]), {0, 1, 2, 3})
 
+    def test_preserves_sparse_original_gmsh_node_ids(self):
+        content = """$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n4\n10 0 0 0\n30 1 0 0\n50 0 1 0\n90 0 0 1\n$EndNodes\n$Elements\n1\n7 4 0 10 30 50 90\n$EndElements\n"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sparse.msh"
+            path.write_text(content, encoding="utf-8")
+            points, cells, node_ids = _read_msh2_tetrahedra(path, include_node_ids=True)
+        self.assertEqual(node_ids, [10, 30, 50, 90])
+        self.assertEqual(points.shape, (4, 3))
+        self.assertEqual(set(cells[0]), {0, 1, 2, 3})
+
 
     def test_rejects_binary_msh2_format(self):
         content = """$MeshFormat
@@ -287,6 +297,8 @@ $EndElements
         self.assertFalse(result.structural_safety_verified)
         self.assertTrue((mesh_dir / "fea_volume_mesh.geo").is_file())
         self.assertTrue((mesh_dir / "fea_volume_mesh_report.json").is_file())
+        self.assertTrue((mesh_dir / "fea_volume_mesh_node_ids.json").is_file())
+        self.assertIsNotNone(result.mesh_node_ids_sha256)
 
     def test_service_reports_gmsh_nonzero_exit(self):
         def fake_run(command, **kwargs):
