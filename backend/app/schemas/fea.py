@@ -210,3 +210,32 @@ class FEASolveResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     structural_safety_verified: Literal[False] = False
     manufacturing_ready: Literal[False] = False
+
+
+class FEARegionSelectionRequest(BaseModel):
+    """Explicit user-selected mesh node regions, bound to exact source and mesh hashes."""
+
+    msh_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    source_stl_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    load_node_ids: list[int] = Field(min_length=1, max_length=2_000_000)
+    support_node_ids: list[int] = Field(min_length=1, max_length=2_000_000)
+
+    @field_validator("load_node_ids", "support_node_ids")
+    @classmethod
+    def validate_node_id_list(cls, values):
+        if any(value <= 0 for value in values):
+            raise ValueError("Mesh node IDs must be positive integers.")
+        if len(values) != len(set(values)):
+            raise ValueError("Mesh node ID lists must not contain duplicates.")
+        return values
+
+
+class FEARegionSelectionResponse(BaseModel):
+    reconstruction_id: str
+    msh_sha256: str
+    source_stl_sha256: str
+    load_node_ids: list[int]
+    support_node_ids: list[int]
+    selection_version: int = 1
+    solver_enabled: Literal[False] = False
+    structural_safety_verified: Literal[False] = False
