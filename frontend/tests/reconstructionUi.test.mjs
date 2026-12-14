@@ -287,3 +287,14 @@ test('FEA mesh picker renders only exterior tetrahedral faces and preserves sele
   assert.match(picker, /preview\.node_ids\[event\.index\]/)
   assert.match(picker, /mesh node points only, not physical faces/i)
 })
+
+
+test('FEA mesh picker does not dispose stable mesh geometry when selection overlays update', () => {
+  const picker = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/FEAMeshRegionPicker.jsx'),
+    'utf8',
+  )
+  assert.match(picker, /geometry\.surfaceGeometry\.dispose\(\)[\s\S]*?geometry\.lineGeometry\.dispose\(\)[\s\S]*?geometry\.pointGeometry\.dispose\(\)[\s\S]*?\}, \[geometry\]\)/)
+  assert.match(picker, /loadGeometry\.dispose\(\)[\s\S]*?supportGeometry\.dispose\(\)[\s\S]*?\}, \[loadGeometry, supportGeometry\]\)/)
+  assert.match(picker, /geometry=\{geometry\.pointGeometry\} onClick=/)
+})
