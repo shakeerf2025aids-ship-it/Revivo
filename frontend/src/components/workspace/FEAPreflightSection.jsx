@@ -5,7 +5,6 @@ import {
   Box,
   CheckCircle2,
   LoaderCircle,
-  Play,
   RefreshCw,
 } from 'lucide-react'
 import {
@@ -15,7 +14,6 @@ import {
   getFEAReadiness,
   getFEAVolumeMeshCapabilities,
   runFEAPreflight,
-  runFEASolver,
 } from '../../services/api'
 import {
   deriveFeaReadinessUiState,
@@ -192,21 +190,6 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
     }
   }
 
-  async function handleRunSolver() {
-    if (!reconstruction?.reconstruction_id) return
-    setError('')
-    setSolveResult(null)
-    setSolving(true)
-    try {
-      const res = await runFEASolver(reconstruction.reconstruction_id, buildPayload())
-      setSolveResult(res)
-      onNotice?.(`FEA solver status: ${res.status}.`)
-    } catch (err) {
-      setError(err.message || 'FEA solver execution failed.')
-    } finally {
-      setSolving(false)
-    }
-  }
 
   const ui = deriveFeaReadinessUiState({ readiness, mesherCaps, reconstruction })
   const displayedNodeCount = tetMeshResult?.node_count ?? ui.nodeCount
@@ -232,6 +215,9 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
       </div>
       <p className="ws-muted-note">
         Checks mesher, validated tetrahedral volume mesh, and solver prerequisites. Never infers properties from images or fabricates safety results.
+      </p>
+      <p className="ws-validation-error" role="note">
+        Solver execution is currently blocked. Load and support regions must be explicitly selected on the mesh and persisted before a run can be trusted.
       </p>
 
       <div className="ws-cad-status-list">
@@ -421,12 +407,11 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
           {ui.hasReconstruction && (
             <button
               className="ws-subtle-button"
-              disabled={solving || probing || !capabilities?.calculix?.available}
-              onClick={handleRunSolver}
+              disabled
+              title="Solver execution is blocked until verified load and support mesh regions can be selected and persisted."
               type="button"
             >
-              {solving ? <LoaderCircle className="ws-spin" size={14} /> : <Play size={14} />}
-              Run Linear Static Solver
+              Run Linear Static Solver (Blocked)
             </button>
           )}
         </div>
