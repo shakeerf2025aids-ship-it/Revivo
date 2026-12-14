@@ -75,6 +75,7 @@ test('ReconstructionSection wires real backend multi-view, dense filtering, and 
   assert.match(apiSrc, /\/api\/reconstructions\/\$\{reconstructionId\}\/intermediates/)
   assert.match(apiSrc, /\/api\/reconstructions\/\$\{reconstructionId\}\/surface-mesh/)
   assert.match(apiSrc, /\/api\/reconstructions\/\$\{reconstructionId\}\/calibrate/)
+  assert.match(apiSrc, /\/api\/reconstructions\/\$\{reconstructionId\}\/validate/)
   assert.match(apiSrc, /\/api\/reconstructions\/fixtures\/ply/)
   assert.match(sectionSrc, /Source Images/)
   assert.match(sectionSrc, /Registered Images/)
@@ -87,4 +88,13 @@ test('ReconstructionSection wires real backend multi-view, dense filtering, and 
   assert.match(sectionSrc, /Scale Calibration \(Physical Reference\)/)
   assert.match(sectionSrc, /Reconstruction Quality &amp; Telemetry/)
   assert.match(sectionSrc, /Load Synthetic Dense Cloud/)
+
+  const validationSrc = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/GeometryValidationSection.jsx'),
+    'utf8',
+  )
+  assert.match(validationSrc, /Engineering Geometry Validation/)
+  assert.match(validationSrc, /Run Geometry Validation/)
+  assert.match(validationSrc, /Dimensional Comparison/)
+  assert.match(validationSrc, /validation-report\.pdf/)
 })

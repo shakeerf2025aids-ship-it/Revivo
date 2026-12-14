@@ -273,7 +273,18 @@ export default function Workspace() {
         )
         break
       case 'report':
-        setNotice('Engineering report generation is not available in this milestone.')
+        if (activeReconstruction?.validation_report) {
+          window.open(
+            getApiUrl(
+              `/api/reconstructions/${activeReconstruction.reconstruction_id}/validation-report.pdf`,
+            ),
+            '_blank',
+            'noopener',
+          )
+          setNotice('Downloading Engineering Geometry Validation PDF report.')
+        } else {
+          setNotice('Run Engineering Geometry Validation on a completed 3D model before downloading the validation PDF report.')
+        }
         break
       case 'format':
         setNotice(`${modelFormat} selected. Model conversion and export are not connected.`)
