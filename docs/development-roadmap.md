@@ -16,21 +16,24 @@ Implement one milestone at a time and verify it before continuing.
 - Connect the frontend to the backend health endpoint.
 - Independently test both applications and verify browser-to-backend communication.
 
-## Phase 2 — Application milestones
+## Phase 2–5 — Application milestones
 
-1. Recreate the RIVIVO landing page from the supplied reference.
-2. Recreate the engineering workspace from the supplied reference.
-3. Connect navigation and workspace routing.
-4. Implement product image and 3D scan upload.
-5. Implement the Gemini-based Engineering Intelligence Agent.
-6. Implement the structured LangGraph workflow.
-7. Implement geometry and dimensional analysis.
-8. Implement mounting-bracket redesign recommendations.
-9. Implement parameterized OpenSCAD generation.
-10. Implement 3D rendering and STL export.
-11. Implement engineering validation and benchmarking.
-12. Implement PDF engineering report generation.
-13. Perform end-to-end testing.
+1. Recreate the RIVIVO landing page from the supplied reference. *(Completed)*
+2. Recreate the engineering workspace from the supplied reference. *(Completed)*
+3. Connect navigation and workspace routing. *(Completed)*
+4. Implement product image upload (`POST /api/products/analyze`). *(Completed)*
+5. Implement the Gemini-based Engineering Intelligence Agent. *(Completed with `google-genai`; live API verification depends on valid local `GOOGLE_API_KEY`)*
+6. Implement the structured LangGraph workflow. *(Completed)*
+7. Implement Phase 5 / 5.3 geometry processing & reconstruction pipelines:
+   - Mode A: Single-image parameterized visual approximation (GLB/STL export, editable assumptions, optional user-supplied mm calibration). *(Completed)*
+   - PLY point-cloud and mesh preview + synthetic viewer test fixtures. *(Completed)*
+   - Mode B: Multi-view COLMAP sparse SfM integration (Windows `.bat`/`.cmd`/`.exe` launcher support, execution probe, stage timeouts, registered-image validation, sparse PLY output, intermediate artifact cleanup). *(Code & mocked tests completed; real-photo validation requires approved host COLMAP installation)*
+8. Implement mounting-bracket redesign recommendations. *(Deferred)*
+9. Implement parameterized OpenSCAD generation. *(Deferred)*
+10. Implement CAD execution and solid STL export. *(Deferred)*
+11. Implement engineering validation and benchmarking. *(Deferred)*
+12. Implement PDF engineering report generation. *(Deferred)*
+13. Perform end-to-end testing. *(Ongoing per phase)*
 
 Do not skip or combine milestones unless the project owner changes the sequence.
 
