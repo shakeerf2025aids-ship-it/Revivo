@@ -12,7 +12,7 @@ if str(BACKEND_DIR) not in sys.path:
 from app.core.config import Settings
 from app.services.fea_tetrahedral_service import (
     _read_msh2_tetrahedra,
-    _scaled_jacobians,
+    _signed_volume_edge_ratios,
     generate_tetrahedral_mesh,
 )
 from unittest.mock import patch, Mock
@@ -55,10 +55,85 @@ $EndElements
         self.assertFalse(result.solver_run)
         self.assertFalse(result.structural_safety_verified)
 
-    def test_scaled_jacobian_flags_inverted_tetrahedron(self):
+    def _parse(self, content):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.msh"
+            path.write_text(content, encoding="utf-8")
+            return _read_msh2_tetrahedra(path)
+
+    def test_rejects_duplicate_node_ids(self):
+        content = """$MeshFormat
+2.2 0 8
+$EndMeshFormat
+$Nodes
+4
+1 0 0 0
+1 1 0 0
+3 0 1 0
+4 0 0 1
+$EndNodes
+$Elements
+1
+1 4 0 1 3 4 1
+$EndElements
+"""
+        with self.assertRaisesRegex(ValueError, "unique"):
+            self._parse(content)
+
+    def test_rejects_non_finite_coordinates(self):
+        content = """$MeshFormat
+2.2 0 8
+$EndMeshFormat
+$Nodes
+4
+1 0 0 0
+2 1 0 0
+3 nan 1 0
+4 0 0 1
+$EndNodes
+$Elements
+1
+1 4 0 1 2 3 4
+$EndElements
+"""
+        with self.assertRaisesRegex(ValueError, "finite"):
+            self._parse(content)
+
+    def test_rejects_missing_node_reference(self):
+        content = """$MeshFormat
+2.2 0 8
+$EndNodes
+$Elements
+1
+1 4 0 1 2 3 99
+$EndElements
+"""
+        with self.assertRaisesRegex(ValueError, "missing required"):
+            self._parse(content)
+
+    def test_rejects_repeated_tetrahedron_node(self):
+        content = """$MeshFormat
+2.2 0 8
+$EndMeshFormat
+$Nodes
+4
+1 0 0 0
+2 1 0 0
+3 0 1 0
+4 0 0 1
+$EndNodes
+$Elements
+1
+1 4 0 1 2 2 4
+$EndElements
+"""
+        with self.assertRaisesRegex(ValueError, "repeated"):
+            self._parse(content)
+
+    def test_signed_volume_edge_ratio_flags_inverted_tetrahedron(self):
         points = np.asarray([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
-        positive = _scaled_jacobians(points, np.asarray([[0, 1, 2, 3]]))
-        inverted = _scaled_jacobians(points, np.asarray([[0, 2, 1, 3]]))
+        positive = _signed_volume_edge_ratios(points, np.asarray([[0, 1, 2, 3]]))
+        inverted = _signed_volume_edge_ratios(points, np.asarray([[0, 2, 1, 3]]))
         self.assertGreater(positive[0], 0)
         self.assertLess(inverted[0], 0)
 
