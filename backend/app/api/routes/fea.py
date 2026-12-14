@@ -1,16 +1,21 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.config import Settings, get_settings
-from app.schemas.fea import FEAAnalysisRequest, FEACapabilitiesResponse, FEAPreflightResponse
+from app.schemas.fea import (
+    FEAAnalysisRequest,
+    FEACapabilitiesResponse,
+    FEAPreflightResponse,
+    FEASurfaceMeshAuditResponse,
+)
 from app.services.fea_service import build_fea_preflight, get_fea_capabilities
+from app.services.fea_mesh_audit_service import audit_cad_surface_mesh
+from app.services.reconstruction_manager import ReconstructionJobError
 
 router = APIRouter(prefix="/api/fea", tags=["finite-element-analysis"])
 
 
 @router.get("/capabilities", response_model=FEACapabilitiesResponse)
-def read_fea_capabilities(
-    settings: Settings = Depends(get_settings),
-) -> FEACapabilitiesResponse:
+def read_fea_capabilities(settings: Settings = Depends(get_settings)) -> FEACapabilitiesResponse:
     return get_fea_capabilities(settings)
 
 
@@ -21,3 +26,15 @@ def validate_fea_inputs(
 ) -> FEAPreflightResponse:
     """Validate user-supplied material/load inputs without claiming to run a solver."""
     return build_fea_preflight(request, settings)
+
+
+@router.post("/mesh-audit/{reconstruction_id}", response_model=FEASurfaceMeshAuditResponse)
+def audit_fea_surface_mesh(
+    reconstruction_id: str,
+    settings: Settings = Depends(get_settings),
+) -> FEASurfaceMeshAuditResponse:
+    """Inspect the rendered CAD STL surface; this does not create a tetrahedral mesh or run FEA."""
+    try:
+        return audit_cad_surface_mesh(reconstruction_id, settings)
+    except ReconstructionJobError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
