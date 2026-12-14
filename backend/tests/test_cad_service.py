@@ -21,7 +21,7 @@ class ParameterizedCadSourceTests(unittest.TestCase):
             base_length_units=10.0,
             flange_height_units=5.0,
             width_units=3.0,
-            thickness_units=4.0,
+            thickness_units=1.5,
         )
         source = build_parameterized_bracket_scad(assumptions)
         self.assertIn("base_length = 10;", source)
