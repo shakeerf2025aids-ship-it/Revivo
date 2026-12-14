@@ -44,6 +44,7 @@ export default function GeometryValidationSection({
               'vertices_validity',
               'faces_validity',
               'degenerate_triangles',
+              'duplicate_geometry',
               'normals_and_winding',
               'connected_components',
               'watertight_and_volume',
