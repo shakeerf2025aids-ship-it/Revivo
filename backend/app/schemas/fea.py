@@ -1,6 +1,8 @@
+from datetime import datetime
+from math import sqrt
 from typing import Literal
 
-from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictBool, StrictInt, field_validator, model_validator
 
 
 FEAReadinessStatus = Literal["NOT_AVAILABLE", "NOT_READY", "GENERATED", "VALIDATED"]
@@ -217,6 +219,7 @@ class FEASolveResponse(BaseModel):
 class FEARegionSelectionRequest(BaseModel):
     """Explicit user-selected mesh node regions, bound to exact source and mesh hashes."""
 
+    expected_revision: StrictInt = Field(ge=0)
     msh_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     source_stl_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     load_node_ids: list[StrictInt] = Field(min_length=1, max_length=2_000_000)
@@ -238,9 +241,155 @@ class FEARegionSelectionResponse(BaseModel):
     source_stl_sha256: str
     load_node_ids: list[StrictInt]
     support_node_ids: list[StrictInt]
-    selection_version: int = 1
+    region_revision: int = Field(ge=1)
+    created_at: datetime
+    updated_at: datetime
+    mesh_identity_current: bool = True
     solver_enabled: Literal[False] = False
     structural_safety_verified: Literal[False] = False
+
+
+class FEARegionSelectionHistoryEntry(BaseModel):
+    revision: int = Field(ge=1)
+    changed_at: datetime
+    actor_identity: str | None = None
+    previous_selection: FEARegionSelectionResponse | None = None
+    new_selection: FEARegionSelectionResponse
+
+
+class FEARegionSelectionHistoryResponse(BaseModel):
+    reconstruction_id: str
+    history: list[FEARegionSelectionHistoryEntry]
+
+
+class FEALoadBoundaryMapping(BaseModel):
+    physical_interface_description: str = Field(min_length=5, max_length=500)
+    load_type: Literal["force", "pressure", "moment"]
+    direction: tuple[float, float, float]
+    magnitude: float = Field(gt=0, allow_inf_nan=False)
+    units: Literal["N", "kN", "Pa", "kPa", "MPa", "N*m", "N*mm"]
+
+    @field_validator("physical_interface_description", mode="before")
+    @classmethod
+    def trim_interface_description(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("direction")
+    @classmethod
+    def normalize_direction(cls, value):
+        if any(not (-1_000_000 <= component <= 1_000_000) for component in value):
+            raise ValueError("Direction components must be finite and within the supported range.")
+        magnitude = sqrt(sum(component * component for component in value))
+        if magnitude <= 1e-12:
+            raise ValueError("Load direction must be a non-zero vector.")
+        return tuple(component / magnitude for component in value)
+
+    @model_validator(mode="after")
+    def validate_load_units(self):
+        valid_units = {
+            "force": {"N", "kN"},
+            "pressure": {"Pa", "kPa", "MPa"},
+            "moment": {"N*m", "N*mm"},
+        }
+        if self.units not in valid_units[self.load_type]:
+            raise ValueError(f"Units '{self.units}' are invalid for load type '{self.load_type}'.")
+        return self
+
+
+class FEASupportBoundaryMapping(BaseModel):
+    physical_interface_description: str = Field(min_length=5, max_length=500)
+    support_type: Literal["fixed", "pinned", "roller"]
+    constraint_direction: tuple[float, float, float] | None = None
+
+    @field_validator("physical_interface_description", mode="before")
+    @classmethod
+    def trim_interface_description(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("constraint_direction")
+    @classmethod
+    def normalize_constraint_direction(cls, value):
+        if value is None:
+            return value
+        if any(not (-1_000_000 <= component <= 1_000_000) for component in value):
+            raise ValueError("Constraint direction components must be finite and within the supported range.")
+        magnitude = sqrt(sum(component * component for component in value))
+        if magnitude <= 1e-12:
+            raise ValueError("Constraint direction must be a non-zero vector.")
+        return tuple(component / magnitude for component in value)
+
+    @model_validator(mode="after")
+    def validate_support_direction(self):
+        if (self.support_type == "roller") != (self.constraint_direction is not None):
+            raise ValueError("Roller support requires a constraint direction; other support types must omit it.")
+        return self
+
+
+class FEABoundaryMappingRequest(BaseModel):
+    expected_region_revision: StrictInt = Field(ge=1)
+    expected_mapping_revision: StrictInt = Field(ge=0)
+    msh_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    source_stl_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    load_mapping: FEALoadBoundaryMapping
+    support_mapping: FEASupportBoundaryMapping
+    confirm_mapping_accuracy: StrictBool
+
+    @model_validator(mode="after")
+    def require_mapping_confirmation(self):
+        if not self.confirm_mapping_accuracy:
+            raise ValueError("Explicit confirmation of the physical boundary mapping is required.")
+        return self
+
+
+class FEABoundaryMappingApprovalRequest(BaseModel):
+    expected_region_revision: StrictInt = Field(ge=1)
+    expected_mapping_revision: StrictInt = Field(ge=1)
+    confirm_independent_review: StrictBool
+    approval_note: str = Field(min_length=10, max_length=1000)
+
+    @field_validator("approval_note", mode="before")
+    @classmethod
+    def trim_approval_note(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def require_explicit_review_confirmation(self):
+        if not self.confirm_independent_review:
+            raise ValueError("Explicit engineering review confirmation is required.")
+        return self
+
+
+class FEABoundaryMappingResponse(BaseModel):
+    reconstruction_id: str
+    msh_sha256: str
+    source_stl_sha256: str
+    region_revision: int = Field(ge=1)
+    mapping_revision: int = Field(ge=1)
+    load_mapping: FEALoadBoundaryMapping
+    support_mapping: FEASupportBoundaryMapping
+    review_status: Literal["PENDING_REVIEW", "APPROVED", "STALE"]
+    created_at: datetime
+    updated_at: datetime
+    approved_at: datetime | None = None
+    approver_identity: str | None = None
+    approval_note: str | None = None
+    mesh_identity_current: bool = True
+    solver_enabled: Literal[False] = False
+
+
+class FEABoundaryMappingHistoryEntry(BaseModel):
+    mapping_revision: int = Field(ge=1)
+    region_revision: int = Field(ge=1)
+    action: Literal["SAVED", "APPROVED"]
+    changed_at: datetime
+    actor_identity: str | None = None
+    previous_mapping: FEABoundaryMappingResponse | None = None
+    new_mapping: FEABoundaryMappingResponse
+
+
+class FEABoundaryMappingHistoryResponse(BaseModel):
+    reconstruction_id: str
+    history: list[FEABoundaryMappingHistoryEntry]
 
 
 class FEAMeshPreviewResponse(BaseModel):

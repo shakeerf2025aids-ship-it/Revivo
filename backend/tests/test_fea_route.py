@@ -4,6 +4,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from app.core.config import Settings, get_settings
+from app.services.reconstruction_manager import ReconstructionJobError
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
@@ -87,6 +89,30 @@ class FEARouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "NOT_AVAILABLE")
         self.assertFalse(response.json()["structural_safety_verified"])
+
+    def test_region_revision_conflict_is_returned_as_http_409(self):
+        settings = Settings()
+        app.dependency_overrides[get_settings] = lambda: settings
+        self.addCleanup(app.dependency_overrides.clear)
+        payload = {
+            "expected_revision": 1,
+            "msh_sha256": "a" * 64,
+            "source_stl_sha256": "b" * 64,
+            "load_node_ids": [10],
+            "support_node_ids": [20],
+        }
+        with patch(
+            "app.api.routes.fea.save_region_selection",
+            side_effect=ReconstructionJobError(
+                "Region revision conflict: expected revision 1, current revision is 2.",
+                status_code=409,
+                code="fea_region_revision_conflict",
+            ),
+        ):
+            response = self.client.put(f"/api/fea/regions/{'a' * 32}", json=payload)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"]["code"], "fea_region_revision_conflict")
 
 
 if __name__ == "__main__":

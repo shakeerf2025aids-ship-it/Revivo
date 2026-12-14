@@ -13,10 +13,23 @@ from app.schemas.fea import (
     FEARegionSelectionRequest,
     FEARegionSelectionResponse,
     FEAMeshPreviewResponse,
+    FEARegionSelectionHistoryResponse,
+    FEABoundaryMappingRequest,
+    FEABoundaryMappingResponse,
+    FEABoundaryMappingApprovalRequest,
+    FEABoundaryMappingHistoryResponse,
 )
 from app.services.fea_service import build_fea_preflight, get_fea_capabilities
 from app.services.fea_solver_service import run_fea_solver
-from app.services.fea_region_service import get_region_selection, save_region_selection
+from app.services.fea_region_service import (
+    approve_boundary_mapping,
+    get_boundary_mapping,
+    get_boundary_mapping_history,
+    get_region_selection,
+    get_region_selection_history,
+    save_boundary_mapping,
+    save_region_selection,
+)
 from app.services.fea_mesh_audit_service import audit_cad_surface_mesh
 from app.services.fea_volume_mesh_service import probe_gmsh
 from app.services.fea_tetrahedral_service import (
@@ -124,6 +137,71 @@ def write_fea_region_selection(
     """Persist explicit mesh node sets after verifying exact mesh and source geometry identity."""
     try:
         return save_region_selection(reconstruction_id, request, settings)
+    except ReconstructionJobError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+
+
+@router.get("/regions/{reconstruction_id}/history", response_model=FEARegionSelectionHistoryResponse)
+def read_fea_region_selection_history(
+    reconstruction_id: str,
+    settings: Settings = Depends(get_settings),
+) -> FEARegionSelectionHistoryResponse:
+    """Return append-only revision snapshots for mesh-node region changes."""
+    try:
+        return get_region_selection_history(reconstruction_id, settings)
+    except ReconstructionJobError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+
+
+@router.get("/boundary-mapping/{reconstruction_id}", response_model=FEABoundaryMappingResponse)
+def read_fea_boundary_mapping(
+    reconstruction_id: str,
+    settings: Settings = Depends(get_settings),
+) -> FEABoundaryMappingResponse:
+    """Return the physical boundary mapping without treating node selection as physical meaning."""
+    try:
+        result = get_boundary_mapping(reconstruction_id, settings)
+        if result is None:
+            raise HTTPException(status_code=404, detail={"code": "fea_boundary_mapping_not_found", "message": "No physical boundary mapping exists for the current region revision."})
+        return result
+    except ReconstructionJobError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+
+
+@router.put("/boundary-mapping/{reconstruction_id}", response_model=FEABoundaryMappingResponse)
+def write_fea_boundary_mapping(
+    reconstruction_id: str,
+    request: FEABoundaryMappingRequest,
+    settings: Settings = Depends(get_settings),
+) -> FEABoundaryMappingResponse:
+    """Save explicit physical interfaces and assumptions as pending engineering review."""
+    try:
+        return save_boundary_mapping(reconstruction_id, request, settings)
+    except ReconstructionJobError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+
+
+@router.post("/boundary-mapping/{reconstruction_id}/approve", response_model=FEABoundaryMappingResponse)
+def approve_fea_boundary_mapping(
+    reconstruction_id: str,
+    request: FEABoundaryMappingApprovalRequest,
+    settings: Settings = Depends(get_settings),
+) -> FEABoundaryMappingResponse:
+    """Record an explicit, self-attested engineering review; authentication is not configured."""
+    try:
+        return approve_boundary_mapping(reconstruction_id, request, settings)
+    except ReconstructionJobError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+
+
+@router.get("/boundary-mapping/{reconstruction_id}/history", response_model=FEABoundaryMappingHistoryResponse)
+def read_fea_boundary_mapping_history(
+    reconstruction_id: str,
+    settings: Settings = Depends(get_settings),
+) -> FEABoundaryMappingHistoryResponse:
+    """Return append-only drafts and approval events for physical boundary mappings."""
+    try:
+        return get_boundary_mapping_history(reconstruction_id, settings)
     except ReconstructionJobError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
 

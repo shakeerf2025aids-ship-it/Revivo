@@ -256,8 +256,26 @@ test('FEA engineering readiness UI helpers cover NOT_AVAILABLE, NOT_READY, GENER
   assert.match(feaPanelSrc, /Engineering Readiness Blockers/)
   assert.match(feaPanelSrc, /Structural safety: NOT VERIFIED/)
   assert.match(feaPanelSrc, /Run Linear Static Solver \(Blocked\)/)
-  assert.match(feaPanelSrc, /Solver execution is currently blocked/)
+  assert.match(feaPanelSrc, /Solver execution remains blocked/)
+  assert.match(feaPanelSrc, /FEABoundaryMappingReview/)
   assert.doesNotMatch(feaPanelSrc, /runFEASolver/)
+})
+
+test('FEA physical boundary mapping stays hash-bound, auditable, and explicitly reviewed', () => {
+  const component = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/FEABoundaryMappingReview.jsx'),
+    'utf8',
+  )
+  const api = readFileSync(path.join(frontendRoot, 'src/services/api.js'), 'utf8')
+  assert.match(component, /expected_region_revision/)
+  assert.match(component, /expected_mapping_revision/)
+  assert.match(component, /confirm_mapping_accuracy/)
+  assert.match(component, /confirm_independent_review/)
+  assert.match(component, /reviewer is unauthenticated/)
+  assert.match(component, /currentIdentityRef\.current === requestedIdentity/)
+  assert.match(component, /regionSelection\.msh_sha256 === readiness\.msh_sha256/)
+  assert.match(api, /\/api\/fea\/boundary-mapping\/\$\{reconstructionId\}\/approve/)
+  assert.match(api, /\/api\/fea\/boundary-mapping\/\$\{reconstructionId\}\/history/)
 })
 
 test('FEA preflight workspace collects explicit material and load inputs without claiming simulation results', () => {
@@ -343,6 +361,7 @@ test('FEA mesh picker exposes a pre-save region review with separate IDs and cle
   assert.match(picker, /Support IDs:/)
   assert.match(picker, /Clear load/)
   assert.match(picker, /Clear support/)
+  assert.match(picker, /function clearRegion\(region\)[\s\S]*?onSelectionChange\?\.\(null\)/)
   assert.match(picker, /do not establish physically correct boundary conditions/)
 })
 

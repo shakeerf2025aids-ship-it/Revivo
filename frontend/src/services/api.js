@@ -386,6 +386,51 @@ export async function saveFEARegionSelection(reconstructionId, payload) {
   }
 }
 
+export async function getFEARegionSelectionHistory(reconstructionId) {
+  try {
+    const response = await api.get(`/api/fea/regions/${reconstructionId}/history`)
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Unable to load FEA region selection history.')
+  }
+}
+
+export async function getFEABoundaryMapping(reconstructionId) {
+  try {
+    const response = await api.get(`/api/fea/boundary-mapping/${reconstructionId}`)
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Unable to load physical FEA boundary mapping.')
+  }
+}
+
+export async function saveFEABoundaryMapping(reconstructionId, payload) {
+  try {
+    const response = await api.put(`/api/fea/boundary-mapping/${reconstructionId}`, payload, { timeout: 30000 })
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Unable to save physical FEA boundary mapping.')
+  }
+}
+
+export async function approveFEABoundaryMapping(reconstructionId, payload) {
+  try {
+    const response = await api.post(`/api/fea/boundary-mapping/${reconstructionId}/approve`, payload, { timeout: 30000 })
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Unable to record FEA boundary mapping review.')
+  }
+}
+
+export async function getFEABoundaryMappingHistory(reconstructionId) {
+  try {
+    const response = await api.get(`/api/fea/boundary-mapping/${reconstructionId}/history`)
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Unable to load physical FEA boundary mapping history.')
+  }
+}
+
 
 export async function getFEAMeshPreview(reconstructionId) {
   try {

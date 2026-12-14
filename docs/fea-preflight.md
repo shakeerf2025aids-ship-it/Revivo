@@ -14,7 +14,9 @@ It **never** infers material properties, loads, or boundary supports from a prod
 - `POST /api/fea/volume-mesh/{reconstruction_id}`: removes stale MSH outputs, generates `fea_volume_mesh.msh` via Gmsh when STL & calibrated units pass, and runs full tetrahedral validation.
 - `GET /api/fea/readiness/{reconstruction_id}`: returns unified engineering readiness status (`NOT_AVAILABLE`, `NOT_READY`, `GENERATED`, `VALIDATED`) with quality metrics, warnings, and blockers.
 - `POST /api/fea/preflight`: validates user-supplied material properties, load vector, and descriptive load/support fields (`NOT_RUN`).
-- `POST /api/fea/solve/{reconstruction_id}`: runs CalculiX linear-static FEA (`SOLVED`, `NOT_READY`, `NOT_AVAILABLE`, `FAILED`) **only** when CAD validation (`PASS`), physical units calibration, validated tetrahedral mesh, explicit `linear_static` type, user confirmations (`confirm_material_properties`, `confirm_loads`, `confirm_supports`), and an operational `ccx` binary are all present.
+- Region selections are revisioned, bound to the validated MSH2 and source STL hashes, and available with audit history at `/api/fea/regions/{reconstruction_id}` and `/history`.
+- Physical load and support interface mappings are separate from selected mesh nodes. They require explicit assumptions, revision/hash binding, pending review, and a recorded review note. Reviewer identity is unauthenticated in the current application.
+- `POST /api/fea/solve/{reconstruction_id}` remains `NOT_READY` and does not invoke CalculiX. Even a validated mesh and approved mapping are insufficient because the current input-deck generator does not consume the reviewed mapping. Solver execution must not be interpreted as validated, and structural safety remains unverified.
 
 ## Configuration
 
