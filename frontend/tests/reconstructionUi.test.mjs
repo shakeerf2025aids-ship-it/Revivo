@@ -298,3 +298,15 @@ test('FEA mesh picker does not dispose stable mesh geometry when selection overl
   assert.match(picker, /loadGeometry\.dispose\(\)[\s\S]*?supportGeometry\.dispose\(\)[\s\S]*?\}, \[loadGeometry, supportGeometry\]\)/)
   assert.match(picker, /geometry=\{geometry\.pointGeometry\} onClick=/)
 })
+
+
+test('FEA mesh picker ignores stale preview and region responses after mesh identity changes', () => {
+  const picker = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/FEAMeshRegionPicker.jsx'),
+    'utf8',
+  )
+  assert.match(picker, /const previewRequestRef = useRef\(0\)/)
+  assert.match(picker, /const requestId = \+\+previewRequestRef\.current/)
+  assert.match(picker, /if \(!isCurrentRequest\(\)\) return/)
+  assert.match(picker, /return \(\) => \{ previewRequestRef\.current \+= 1 \}/)
+})
