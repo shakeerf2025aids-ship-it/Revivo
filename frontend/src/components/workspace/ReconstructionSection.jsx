@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import {
+  cleanupReconstructionIntermediates,
   createPlyTestFixture,
   createReconstruction,
   getApiUrl,
@@ -21,36 +22,11 @@ import {
   updateReconstructionAssumptions,
 } from '../../services/api'
 import StatusBadge from '../common/StatusBadge'
-
-const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png'])
-const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png'])
-const MAX_FILE_SIZE = 10 * 1024 * 1024
-
-function getExtension(fileName) {
-  return fileName.split('.').pop()?.toLowerCase() ?? ''
-}
-
-function validateImageFile(file) {
-  const ext = getExtension(file.name)
-  if (!IMAGE_EXTENSIONS.has(ext)) {
-    return `${file.name}: Unsupported extension. Only JPG, JPEG, and PNG images are accepted.`
-  }
-  if (file.type && !ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) {
-    return `${file.name}: Unsupported MIME type. Upload a valid JPEG or PNG file.`
-  }
-  if (file.size === 0) {
-    return `${file.name}: Image file is empty.`
-  }
-  if (file.size > MAX_FILE_SIZE) {
-    return `${file.name}: Image exceeds the 10 MB size limit.`
-  }
-  return ''
-}
-
-function formatTuple(values) {
-  if (!Array.isArray(values) || values.length !== 3) return '—'
-  return values.map((v) => Number(v).toFixed(3)).join(' × ')
-}
+import {
+  formatRegisteredViewsSummary,
+  formatTuple,
+  validateImageFile,
+} from '../../utils/reconstructionHelpers'
 
 export default function ReconstructionSection({
   analysisResult = null,
@@ -129,6 +105,31 @@ export default function ReconstructionSection({
       onNotice?.(`Loaded synthetic ${kind === 'point_cloud' ? 'point-cloud' : 'mesh'} PLY test fixture.`)
     } catch (error) {
       const msg = error?.message || 'Unable to load synthetic PLY fixture.'
+      setRequestError(msg)
+      onNotice?.(msg)
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  async function handleCleanupIntermediates() {
+    if (!reconstruction?.reconstruction_id) return
+    setRequestError('')
+    setIsSubmitting(true)
+
+    try {
+      const cleaned = await cleanupReconstructionIntermediates(reconstruction.reconstruction_id)
+      onReconstructionChange({
+        ...reconstruction,
+        intermediate_artifacts_retained: cleaned.intermediate_artifacts_retained,
+      })
+      onNotice?.(
+        cleaned.removed_paths?.length > 0
+          ? `Removed intermediate artifacts (${cleaned.removed_paths.join(', ')}); final model preserved.`
+          : 'No intermediate artifacts remained on disk.',
+      )
+    } catch (error) {
+      const msg = error?.message || 'Unable to remove intermediate artifacts.'
       setRequestError(msg)
       onNotice?.(msg)
     } finally {
@@ -302,6 +303,31 @@ export default function ReconstructionSection({
     }
   }
 
+  async function handleCleanupIntermediates() {
+    if (!reconstruction?.reconstruction_id) return
+    setRequestError('')
+    setIsSubmitting(true)
+
+    try {
+      const cleaned = await cleanupReconstructionIntermediates(reconstruction.reconstruction_id)
+      onReconstructionChange({
+        ...reconstruction,
+        intermediate_artifacts_retained: cleaned.intermediate_artifacts_retained,
+      })
+      onNotice?.(
+        cleaned.removed_paths?.length > 0
+          ? `Removed intermediate artifacts (${cleaned.removed_paths.join(', ')}); final model preserved.`
+          : 'No intermediate artifacts remained on disk.',
+      )
+    } catch (error) {
+      const msg = error?.message || 'Unable to remove intermediate artifacts.'
+      setRequestError(msg)
+      onNotice?.(msg)
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
   async function handleUpdateAssumptions() {
     if (!reconstruction?.reconstruction_id || reconstruction.mode !== 'single_image_approx') return
     setRequestError('')
@@ -317,6 +343,31 @@ export default function ReconstructionSection({
       onNotice?.('Updated approximate mesh using edited assumptions.')
     } catch (error) {
       const msg = error?.message || 'Unable to update approximate mesh assumptions.'
+      setRequestError(msg)
+      onNotice?.(msg)
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  async function handleCleanupIntermediates() {
+    if (!reconstruction?.reconstruction_id) return
+    setRequestError('')
+    setIsSubmitting(true)
+
+    try {
+      const cleaned = await cleanupReconstructionIntermediates(reconstruction.reconstruction_id)
+      onReconstructionChange({
+        ...reconstruction,
+        intermediate_artifacts_retained: cleaned.intermediate_artifacts_retained,
+      })
+      onNotice?.(
+        cleaned.removed_paths?.length > 0
+          ? `Removed intermediate artifacts (${cleaned.removed_paths.join(', ')}); final model preserved.`
+          : 'No intermediate artifacts remained on disk.',
+      )
+    } catch (error) {
+      const msg = error?.message || 'Unable to remove intermediate artifacts.'
       setRequestError(msg)
       onNotice?.(msg)
     } finally {
@@ -381,13 +432,26 @@ export default function ReconstructionSection({
             <span>
               {capabilities
                 ? capabilities.colmap_available
-                  ? 'Ordered photo set · COLMAP detected'
-                  : 'Ordered photo set · COLMAP unavailable on host'
+                  ? `Ordered photo set · ${capabilities.colmap_version || 'COLMAP operational'}`
+                  : 'Ordered photo set · COLMAP not operational on host'
                 : 'Ordered photo set · SfM photogrammetry'}
             </span>
           </div>
         </label>
       </div>
+
+      {mode === 'multi_view_photogrammetry' && capabilities && !capabilities.colmap_available && (
+        <div className="ws-subblock" style={{ marginTop: 8 }}>
+          <div className="ws-subblock-head">
+            <strong>COLMAP Runtime Status</strong>
+            <span className="ws-provenance-tag ws-provenance-tag--user_provided">unavailable</span>
+          </div>
+          <p className="ws-muted-note">
+            {capabilities.colmap_error ||
+              'COLMAP CLI is unavailable or failed execution verification on the backend host.'}
+          </p>
+        </div>
+      )}
 
       {mode === 'single_image_approx' ? (
         <div className="ws-recon-assumptions">
@@ -677,9 +741,25 @@ export default function ReconstructionSection({
             <AlertTriangle aria-hidden="true" size={15} />
             <strong>Reconstruction Failed</strong>
           </div>
+          {(reconstruction.source_image_count ?? reconstruction.source_images?.length) > 0 && (
+            <p className="ws-muted-note">
+              Source views: {reconstruction.source_image_count ?? reconstruction.source_images.length}
+              {reconstruction.registered_image_count !== null &&
+              reconstruction.registered_image_count !== undefined
+                ? ` · Registered views: ${reconstruction.registered_image_count}`
+                : ''}
+            </p>
+          )}
           {reconstruction.processing_errors?.map((err, idx) => (
             <p key={`recon-err-${idx}`}>{err}</p>
           ))}
+          {reconstruction.colmap_diagnostics?.length > 0 && (
+            <ul className="ws-limitations-list" style={{ marginTop: 6 }}>
+              {reconstruction.colmap_diagnostics.slice(-4).map((diag, idx) => (
+                <li key={`recon-diag-${idx}`}>{diag}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -687,15 +767,44 @@ export default function ReconstructionSection({
         <div className="ws-result-card" style={{ marginTop: 8 }}>
           <div className="ws-result-card-head">
             <h4>Geometry Metadata</h4>
-            <span className="ws-provenance-tag ws-provenance-tag--calculated">
-              {activeGeo.scale_calibration_status}
-            </span>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {reconstruction.is_synthetic_test_fixture && (
+                <span className="ws-provenance-tag ws-provenance-tag--estimated">
+                  synthetic_test_fixture
+                </span>
+              )}
+              <span className="ws-provenance-tag ws-provenance-tag--calculated">
+                {activeGeo.scale_calibration_status}
+              </span>
+            </div>
           </div>
           <dl className="ws-analysis-fields">
             <div>
               <dt>Method</dt>
               <dd>{reconstruction.reconstruction_method}</dd>
             </div>
+            <div>
+              <dt>Status</dt>
+              <dd>{reconstruction.status}</dd>
+            </div>
+            <div>
+              <dt>Scale Calibration</dt>
+              <dd>{activeGeo.scale_calibration_status}</dd>
+            </div>
+            {(reconstruction.source_image_count !== null &&
+              reconstruction.source_image_count !== undefined) ||
+            reconstruction.source_images?.length > 0 ? (
+              <div>
+                <dt>Source Images</dt>
+                <dd>{reconstruction.source_image_count ?? reconstruction.source_images.length}</dd>
+              </div>
+            ) : null}
+            {reconstruction.mode === 'multi_view_photogrammetry' && (
+              <div>
+                <dt>Registered Images</dt>
+                <dd>{formatRegisteredViewsSummary(reconstruction)}</dd>
+              </div>
+            )}
             <div>
               <dt>Model Units</dt>
               <dd>{activeGeo.model_units}</dd>
@@ -808,9 +917,10 @@ export default function ReconstructionSection({
             <StatusBadge tone="unsaved">Not manufacturing-ready</StatusBadge>
           </div>
 
-          {reconstruction.available_formats?.length > 0 && (
+          {(reconstruction.available_formats?.length > 0 ||
+            reconstruction.intermediate_artifacts_retained) && (
             <div className="ws-export-row">
-              {reconstruction.available_formats.map((fmt) => (
+              {reconstruction.available_formats?.map((fmt) => (
                 <a
                   className="ws-subtle-button"
                   download={`rivivo_${reconstruction.reconstruction_id.slice(0, 8)}.${fmt}`}
@@ -823,6 +933,17 @@ export default function ReconstructionSection({
                   Export {fmt.toUpperCase()}
                 </a>
               ))}
+              {reconstruction.intermediate_artifacts_retained && (
+                <button
+                  className="ws-subtle-button"
+                  disabled={isSubmitting}
+                  onClick={handleCleanupIntermediates}
+                  type="button"
+                >
+                  <Trash2 aria-hidden="true" size={13} />
+                  Clean Intermediates
+                </button>
+              )}
             </div>
           )}
         </div>

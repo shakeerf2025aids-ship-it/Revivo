@@ -6,7 +6,7 @@ RIVIVO is an AI-assisted reverse-engineering and product-redesign platform. Its 
 
 - `backend/` — FastAPI application, engineering services, and LangGraph workflow.
 - `frontend/` — React and Vite application.
-- `docs/` — Architecture, milestone roadmap, and engineering rules.
+- `docs/` — Architecture, API reference ([docs/api.md](docs/api.md)), milestone roadmap, and engineering rules.
 
 ## Prerequisites
 
@@ -27,6 +27,14 @@ python -m pip install -r requirements.txt
 ```
 
 The backend loads local settings from `backend/.env` using Pydantic Settings. Local `.env` files are git-ignored; keep any API keys out of source control and use `.env.example` as a template.
+
+Optional Phase 4 / 5.3 environment variables in `backend/.env`:
+
+- `GOOGLE_API_KEY=` — Gemini API key for product image analysis (`/api/products/analyze`).
+- `GEMINI_MODEL=gemini-3.5-flash-lite` — Configurable Gemini model name.
+- `COLMAP_EXECUTABLE=colmap` — Path to an approved COLMAP executable or Windows `.bat`/`.cmd` launcher (e.g. `C:\Tools\COLMAP\COLMAP.bat`).
+- `COLMAP_TIMEOUT_SECONDS=300` — Per-stage timeout applied to COLMAP execution.
+- `PRESERVE_MULTIVIEW_INTERMEDIATES=true` — Retain `colmap_work` debugging artifacts until cleaned via `DELETE /api/reconstructions/{id}/intermediates`.
 
 ## Frontend setup
 
@@ -62,7 +70,25 @@ Local URLs:
 - Frontend: <http://127.0.0.1:5175> (or <http://localhost:5175>)
 - Backend root: <http://127.0.0.1:8000/>
 - Health check: <http://127.0.0.1:8000/health>
-- API documentation: <http://127.0.0.1:8000/docs>
+- API documentation: <http://127.0.0.1:8000/docs> and [docs/api.md](docs/api.md)
+
+## Testing
+
+Backend unit tests (uses mocked Gemini and mocked COLMAP execution; never fabricates real photogrammetry or AI results):
+
+```powershell
+.\backend\.venv\Scripts\python.exe -m unittest discover -s backend/tests -v
+```
+
+Frontend unit checks and production build:
+
+```powershell
+cd frontend
+npm test
+npm run build
+```
+
+Note on multi-view photogrammetry: COLMAP execution (`Mode B`) validates actual CLI execution (`COLMAP.bat` / `.cmd` / `.exe`), enforces timeouts, parses `images.txt`/`images.bin` for registered view counts, fails on zero registered images, and outputs uncalibrated sparse PLY point clouds (`arbitrary_model_units`). Real physical-photo photogrammetry requires an approved COLMAP binary installed on the host.
 
 The workspace header health indicator checks the actual `/health` response. Vite is pinned to port 5175 to avoid conflicting with services already using 5173 or 5174. Both `localhost` and `127.0.0.1` origins on ports 5173, 5174, and 5175 are allowed by the local backend CORS configuration.
 
