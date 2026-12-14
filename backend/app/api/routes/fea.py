@@ -9,7 +9,9 @@ from app.schemas.fea import (
     FEASurfaceMeshAuditResponse,
     FEASolveResponse,
     FEAVolumeMesherCapabilityResponse,
-    FEATetrahedralMeshResponse,\n    FEARegionSelectionRequest,\n    FEARegionSelectionResponse,
+    FEATetrahedralMeshResponse,
+    FEARegionSelectionRequest,
+    FEARegionSelectionResponse,
 )
 from app.services.fea_service import build_fea_preflight, get_fea_capabilities
 from app.services.fea_solver_service import run_fea_solver\nfrom app.services.fea_region_service import get_region_selection, save_region_selection
