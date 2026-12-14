@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { BufferGeometry, Float32BufferAttribute } from 'three'
@@ -118,19 +118,24 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
   const [saved, setSaved] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const previewRequestRef = useRef(0)
 
   const loadPreview = useCallback(async () => {
     if (!reconstructionId) return
+    const requestId = ++previewRequestRef.current
+    const isCurrentRequest = () => previewRequestRef.current === requestId
     setBusy(true)
     setError('')
     try {
       const data = await getFEAMeshPreview(reconstructionId)
+      if (!isCurrentRequest()) return
       if (data.msh_sha256 !== readiness?.msh_sha256 || data.source_stl_sha256 !== readiness?.source_stl_sha256) {
         throw new Error('Mesh preview identity differs from the current readiness report. Refresh readiness and mesh.')
       }
       setPreview(data)
       try {
         const existing = await getFEARegionSelection(reconstructionId)
+        if (!isCurrentRequest()) return
         if (existing.msh_sha256 === data.msh_sha256 && existing.source_stl_sha256 === data.source_stl_sha256) {
           setLoadIds(existing.load_node_ids)
           setSupportIds(existing.support_node_ids)
@@ -141,24 +146,28 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
           setSaved(null)
         }
       } catch {
+        if (!isCurrentRequest()) return
         setLoadIds([])
         setSupportIds([])
         setSaved(null)
       }
     } catch (err) {
+      if (!isCurrentRequest()) return
       setError(err.message || 'Unable to load validated mesh.')
       setPreview(null)
     } finally {
-      setBusy(false)
+      if (isCurrentRequest()) setBusy(false)
     }
   }, [reconstructionId, readiness?.msh_sha256, readiness?.source_stl_sha256])
 
   useEffect(() => {
+    previewRequestRef.current += 1
     setPreview(null)
     setLoadIds([])
     setSupportIds([])
     setSaved(null)
     loadPreview()
+    return () => { previewRequestRef.current += 1 }
   }, [loadPreview])
 
   function selectNode(id) {
