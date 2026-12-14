@@ -21,31 +21,50 @@ function createPerforatedPlate(width, height, holeCenters, diameter, depth) {
   return new ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 48 })
 }
 
-export default function BracketModel({ redesigned = false, assumptions = null }) {
+const DEFAULT_ILLUSTRATIVE_SPEC = {
+  base_length: 1.6,
+  flange_height: 1.0,
+  width: 0.9,
+  thickness: 0.14,
+  hole_diameter: 0.12,
+  base_hole_centers: [
+    [0.28, 0.45],
+    [1.32, 0.45],
+  ],
+  upright_hole_center: [0.8, 0.6732],
+}
+
+export default function BracketModel({ redesigned = false, geometrySpec = null }) {
   const model = useMemo(() => {
-    const base = positive(assumptions?.base_length_units, 1.6)
-    const height = positive(assumptions?.flange_height_units, 1.0)
-    const width = positive(assumptions?.width_units, 0.9)
-    const thickness = positive(assumptions?.thickness_units, 0.14)
-    const holeDiameter = positive(assumptions?.mount_hole_diameter_units, 0.12)
-    const holeOffset = positive(assumptions?.mount_hole_edge_offset_units, 0.22)
+    const active = geometrySpec?.profile_type === 'l_bracket' ? geometrySpec : DEFAULT_ILLUSTRATIVE_SPEC
+    const base = positive(active.base_length, DEFAULT_ILLUSTRATIVE_SPEC.base_length)
+    const height = positive(active.flange_height, DEFAULT_ILLUSTRATIVE_SPEC.flange_height)
+    const width = positive(active.width, DEFAULT_ILLUSTRATIVE_SPEC.width)
+    const thickness = positive(active.thickness, DEFAULT_ILLUSTRATIVE_SPEC.thickness)
+    const holeDiameter = positive(active.hole_diameter, DEFAULT_ILLUSTRATIVE_SPEC.hole_diameter)
     const scale = 3.2 / Math.max(base, height, width)
     const b = base * scale
     const h = height * scale
     const w = width * scale
     const t = thickness * scale
     const d = holeDiameter * scale
-    const offset = holeOffset * scale
-    const fits = base > 2 * holeOffset + holeDiameter && width > holeDiameter && height > holeDiameter
-    const baseCenters = fits
-      ? [[offset + d / 2, w / 2], [b - offset - d / 2, w / 2]]
+
+    const baseCenters = Array.isArray(active.base_hole_centers)
+      ? active.base_hole_centers
+          .filter((pair) => Array.isArray(pair) && pair.length >= 2)
+          .map(([x, z]) => [Number(x) * scale, Number(z) * scale])
       : []
-    const flangeCenters = fits ? [[b / 2, (h - t) * 0.62]] : []
+
+    const flangeCenters =
+      Array.isArray(active.upright_hole_center) && active.upright_hole_center.length >= 2
+        ? [[Number(active.upright_hole_center[0]) * scale, Number(active.upright_hole_center[1]) * scale]]
+        : []
+
     const baseGeometry = createPerforatedPlate(b, w, baseCenters, d, t)
-    const flangeGeometry = createPerforatedPlate(b, h - t, flangeCenters, d, t)
+    const flangeGeometry = createPerforatedPlate(b, Math.max(h - t, 0.01), flangeCenters, d, t)
     baseGeometry.rotateX(Math.PI / 2)
     return { b, h, w, t, baseGeometry, flangeGeometry }
-  }, [assumptions])
+  }, [geometrySpec])
   const color = redesigned ? '#B7CDD4' : '#9FB7C3'
 
   return (

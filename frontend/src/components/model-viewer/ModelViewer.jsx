@@ -408,7 +408,10 @@ export default function ModelViewer({
           ) : hasReconstructedPly ? (
             <ReconstructedPlyPointCloud modelUrl={modelUrl} onLoadStatus={setLoadStatus} />
           ) : (
-            <BracketModel redesigned={redesigned} assumptions={hasParametricConcept ? reconstruction.editable_assumptions : null} />
+            <BracketModel
+              redesigned={redesigned}
+              geometrySpec={hasParametricConcept ? reconstruction?.cad_geometry_spec || null : null}
+            />
           )}
           {gridEnabled && (
             <Grid

@@ -17,6 +17,7 @@ import {
   createPlyTestFixture,
   createReconstruction,
   downloadParameterizedCadSource,
+  fetchCanonicalBracketSpec,
   generateSurfaceMesh,
   getApiUrl,
   getReconstructionCapabilities,
@@ -80,6 +81,7 @@ export default function ReconstructionSection({
   })
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [geometryDetails, setGeometryDetails] = useState(null)
+  const [cadSpecError, setCadSpecError] = useState('')
   const [requestError, setRequestError] = useState('')
 
   useEffect(() => {
@@ -282,6 +284,57 @@ export default function ReconstructionSection({
     setMultiFiles((current) => current.filter((_, idx) => idx !== index))
   }
 
+  const reconstructionRef = useRef(reconstruction)
+  reconstructionRef.current = reconstruction
+
+  useEffect(() => {
+    if (assumptions.profile_type !== 'l_bracket') {
+      setCadSpecError('')
+      return undefined
+    }
+
+    const base = Number(assumptions.base_length_units)
+    const height = Number(assumptions.flange_height_units)
+    const width = Number(assumptions.width_units)
+    const thickness = Number(assumptions.thickness_units)
+    const diameter = Number(assumptions.mount_hole_diameter_units)
+    const offset = Number(assumptions.mount_hole_edge_offset_units)
+    if (![base, height, width, thickness, diameter, offset].every((v) => Number.isFinite(v) && v > 0)) {
+      setCadSpecError('All L-bracket and mounting-hole dimensions must be positive numbers.')
+      return undefined
+    }
+
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const applyCal = Boolean(String(assumptions.calibrated_base_length_mm ?? '').trim())
+        const spec = await fetchCanonicalBracketSpec(buildAssumptionsPayload(), {
+          applyCalibration: applyCal,
+        })
+        if (cancelled) return
+        setCadSpecError('')
+        const currentRecon = reconstructionRef.current
+        if (currentRecon?.mode === 'single_image_approx' && currentRecon?.status === 'completed') {
+          onReconstructionChange({
+            ...currentRecon,
+            cad_geometry_spec: spec,
+          })
+        }
+      } catch (error) {
+        if (cancelled) return
+        if (error?.status === 422 || error?.status === 400) {
+          setCadSpecError(error.message)
+        }
+      }
+    }, 150)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assumptions])
+
   function updateAssumptionField(field, value) {
     const nextValue =
       field === 'profile_type' || field === 'calibrated_base_length_mm'
@@ -289,9 +342,8 @@ export default function ReconstructionSection({
         : Number(value)
     setAssumptions((current) => ({ ...current, [field]: nextValue }))
 
-    // Keep the concept viewport in sync while the user edits the assumptions.
-    // Persisting the assumptions and regenerating the backend approximation
-    // remains an explicit action via Update Approximate Mesh.
+    // Keep the concept viewport assumptions aligned while editing;
+    // canonical geometry spec & CAD report refresh from backend endpoints.
     if (reconstruction?.mode === 'single_image_approx' && reconstruction?.status === 'completed') {
       const validNumeric =
         field === 'profile_type' ||
@@ -300,6 +352,7 @@ export default function ReconstructionSection({
       if (validNumeric) {
         onReconstructionChange({
           ...reconstruction,
+          cad_report: null,
           editable_assumptions: {
             ...(reconstruction.editable_assumptions || buildAssumptionsPayload()),
             [field]: field === 'calibrated_base_length_mm' && value === '' ? null : nextValue,
@@ -307,31 +360,6 @@ export default function ReconstructionSection({
         })
       }
     }
-  }
-
-  function getMountingHoleValidation() {
-    if (assumptions.profile_type !== 'l_bracket') return ''
-    const base = Number(assumptions.base_length_units)
-    const height = Number(assumptions.flange_height_units)
-    const width = Number(assumptions.width_units)
-    const thickness = Number(assumptions.thickness_units)
-    const diameter = Number(assumptions.mount_hole_diameter_units)
-    const offset = Number(assumptions.mount_hole_edge_offset_units)
-    if (![base, height, width, thickness, diameter, offset].every(Number.isFinite)) {
-      return 'Enter valid numeric dimensions for the bracket and mounting holes.'
-    }
-    if (diameter <= 0 || offset <= 0) return 'Hole diameter and edge offset must be greater than zero.'
-    if (base <= 2 * offset + diameter) {
-      return 'Base length must exceed two edge offsets plus the hole diameter.'
-    }
-    if (width <= diameter) {
-      return 'Hole diameter must be smaller than bracket width.'
-    }
-    if (diameter >= 0.76 * (height - thickness)) {
-      return 'Hole diameter leaves insufficient edge clearance on the upright flange.'
-    }
-    if (height <= thickness) return 'Flange height must exceed bracket thickness.'
-    return ''
   }
 
   function buildAssumptionsPayload() {
@@ -745,9 +773,9 @@ export default function ReconstructionSection({
                 value={assumptions.mount_hole_edge_offset_units}
               />
             </label>
-            {getMountingHoleValidation() && (
+            {cadSpecError && (
               <p className="ws-validation-error" role="alert">
-                {getMountingHoleValidation()}
+                {cadSpecError}
               </p>
             )}
             <label className="ws-field-row" htmlFor="recon-calibrated-mm">
@@ -908,7 +936,9 @@ export default function ReconstructionSection({
           className="ws-analyze-button"
           disabled={
             isSubmitting ||
-            (mode === 'single_image_approx' ? !singleImageFile : multiFiles.length < 2)
+            (mode === 'single_image_approx'
+              ? !singleImageFile || Boolean(cadSpecError)
+              : multiFiles.length < 2)
           }
           onClick={handleStartReconstruction}
           type="button"
@@ -929,7 +959,7 @@ export default function ReconstructionSection({
         {canUpdateAssumptions && (
           <button
             className="ws-subtle-button ws-recon-secondary-btn"
-            disabled={isSubmitting || Boolean(getMountingHoleValidation())}
+            disabled={isSubmitting || Boolean(cadSpecError)}
             onClick={handleUpdateAssumptions}
             type="button"
           >
