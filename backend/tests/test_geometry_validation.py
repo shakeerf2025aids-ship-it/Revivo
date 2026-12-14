@@ -79,6 +79,18 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         self.assertEqual(checks_clean["self_intersections"].status, "warning")
         self.assertIn("inconclusive", checks_clean["self_intersections"].details)
         self.assertEqual(report_clean.overall_status, "passed_with_warnings")  # uncalibrated scale warning
+
+        # Even if the model scale is calibrated, an inconclusive intersection
+        # check must prevent CAD readiness.
+        calibrated_job = job.model_copy(
+            update={"scale_calibration_status": "calibrated", "model_units": "millimeters"}
+        )
+        report_calibrated_limited = validate_reconstruction_geometry(
+            job=calibrated_job,
+            model_dir=model_dir,
+            artifact_kind="surface_mesh",
+        )
+        self.assertFalse(report_calibrated_limited.ready_for_cad_stage)
         self.assertFalse(report_clean.ready_for_cad_stage)  # not calibrated yet
 
         # 2. Disconnected components (2 boxes separated cleanly)
