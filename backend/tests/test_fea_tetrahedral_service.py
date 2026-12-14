@@ -132,8 +132,8 @@ $EndElements
 
     def test_signed_volume_edge_ratio_flags_inverted_tetrahedron(self):
         points = np.asarray([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
-        positive = _scaled_jacobians(points, np.asarray([[0, 1, 2, 3]]))
-        inverted = _scaled_jacobians(points, np.asarray([[0, 2, 1, 3]]))
+        positive = _signed_volume_edge_ratios(points, np.asarray([[0, 1, 2, 3]]))
+        inverted = _signed_volume_edge_ratios(points, np.asarray([[0, 2, 1, 3]]))
         self.assertGreater(positive[0], 0)
         self.assertLess(inverted[0], 0)
 
