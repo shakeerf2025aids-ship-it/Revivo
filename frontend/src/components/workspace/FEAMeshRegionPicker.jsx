@@ -20,26 +20,39 @@ function buildGeometry(preview) {
   const span = Math.max(...min.map((v, axis) => max[axis] - v), 1e-9)
   const normalized = points.map((p) => p.map((v, axis) => ((v - center[axis]) / span) * 3))
   const idToIndex = new Map(preview.node_ids.map((id, index) => [id, index]))
-  const positions = []
-  const edges = new Set()
+  const faceCounts = new Map()
+  const faceIndices = new Map()
+  const faces = [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]]
   for (const tet of preview.tetrahedra) {
-    if (!Array.isArray(tet) || tet.length !== 4 || tet.some((id) => !idToIndex.has(id))) {
-      throw new Error('Mesh preview contains invalid tetrahedral connectivity.')
-    }
+    if (!Array.isArray(tet) || tet.length !== 4 || tet.some((id) => !idToIndex.has(id))) throw new Error('Mesh preview contains invalid tetrahedral connectivity.')
     const idx = tet.map((id) => idToIndex.get(id))
-    for (const [a, b] of [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]) {
-      const key = idx[a] < idx[b] ? `${idx[a]}:${idx[b]}` : `${idx[b]}:${idx[a]}`
-      if (!edges.has(key)) {
-        edges.add(key)
-        positions.push(...normalized[idx[a]], ...normalized[idx[b]])
-      }
+    for (const face of faces) {
+      const tri = face.map((corner) => idx[corner])
+      const key = [...tri].sort((a, b) => a - b).join(':')
+      faceCounts.set(key, (faceCounts.get(key) || 0) + 1)
+      if (!faceIndices.has(key)) faceIndices.set(key, tri)
     }
   }
+  // Faces shared by two tetrahedra are internal. Render only exterior faces.
+  const boundaryFaces = [...faceCounts.entries()].filter(([, count]) => count === 1).map(([key]) => faceIndices.get(key))
+  const surfacePositions = []
+  const surfaceEdges = new Set()
+  for (const tri of boundaryFaces) {
+    surfacePositions.push(...tri.flatMap((index) => normalized[index]))
+    for (const pair of [[tri[0], tri[1]], [tri[1], tri[2]], [tri[2], tri[0]]]) {
+      const [a, b] = pair
+      surfaceEdges.add(a < b ? a + ':' + b : b + ':' + a)
+    }
+  }
+  const edgePositions = []
+  for (const key of surfaceEdges) { const [a, b] = key.split(':').map(Number); edgePositions.push(...normalized[a], ...normalized[b]) }
+  const surfaceGeometry = new BufferGeometry()
+  surfaceGeometry.setAttribute('position', new Float32BufferAttribute(surfacePositions, 3))
   const lineGeometry = new BufferGeometry()
-  lineGeometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  lineGeometry.setAttribute('position', new Float32BufferAttribute(edgePositions, 3))
   const pointGeometry = new BufferGeometry()
   pointGeometry.setAttribute('position', new Float32BufferAttribute(normalized.flat(), 3))
-  return { normalized, lineGeometry, pointGeometry }
+  return { normalized, surfaceGeometry, lineGeometry, pointGeometry, boundaryFaceCount: boundaryFaces.length }
 }
 
 function MeshScene({ preview, selectedLoad, selectedSupport, onNodeClick }) {
@@ -58,6 +71,7 @@ function MeshScene({ preview, selectedLoad, selectedSupport, onNodeClick }) {
   }, [supportPositions])
 
   useEffect(() => () => {
+    geometry.surfaceGeometry.dispose()
     geometry.lineGeometry.dispose()
     geometry.pointGeometry.dispose()
     loadGeometry.dispose()
@@ -68,6 +82,9 @@ function MeshScene({ preview, selectedLoad, selectedSupport, onNodeClick }) {
     <>
       <ambientLight intensity={1.1} />
       <directionalLight position={[4, 5, 6]} intensity={1.4} />
+      <mesh geometry={geometry.surfaceGeometry}>
+        <meshStandardMaterial color="#58717d" roughness={0.82} metalness={0.12} side={2} />
+      </mesh>
       <lineSegments geometry={geometry.lineGeometry}>
         <lineBasicMaterial color="#8da5b1" transparent opacity={0.8} />
       </lineSegments>
