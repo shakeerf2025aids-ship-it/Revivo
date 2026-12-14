@@ -194,3 +194,25 @@ test('CAD validation panel, Three.js bracket model, and single-canonical API rou
   assert.match(cadPanelSrc, /Download SCAD/)
   assert.match(cadPanelSrc, /Not manufacturing-ready/)
 })
+
+test('FEA preflight workspace collects explicit material and load inputs without claiming simulation results', () => {
+  const component = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/FEAPreflightSection.jsx'),
+    'utf8',
+  )
+  const assistant = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/AssistantPanel.jsx'),
+    'utf8',
+  )
+  const api = readFileSync(path.join(frontendRoot, 'src/services/api.js'), 'utf8')
+  assert.match(component, /Material properties/)
+  assert.match(component, /Elastic modulus \(MPa\)/)
+  assert.match(component, /Yield strength \(MPa\)/)
+  assert.match(component, /Applied force \(N\)/)
+  assert.match(component, /Support \/ constraint description/)
+  assert.match(component, /Structural safety: NOT VERIFIED/)
+  assert.match(component, /Solver execution: Not run/)
+  assert.match(assistant, /<FEAPreflightSection \/>/)
+  assert.match(api, /\/api\/fea\/capabilities/)
+  assert.match(api, /\/api\/fea\/preflight/)
+})

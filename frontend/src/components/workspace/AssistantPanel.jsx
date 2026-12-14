@@ -16,6 +16,7 @@ import {
 import { analyzeProductImage } from '../../services/api'
 import StatusBadge from '../common/StatusBadge'
 import CadValidationSection from './CadValidationSection'
+import FEAPreflightSection from './FEAPreflightSection'
 import GeometryValidationSection from './GeometryValidationSection'
 import ReconstructionSection from './ReconstructionSection'
 
@@ -782,6 +783,7 @@ export default function AssistantPanel({
           onReconstructionChange={onReconstructionChange}
           reconstruction={reconstruction}
         />
+        <FEAPreflightSection />
       </div>
     </aside>
   )

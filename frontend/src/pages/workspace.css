@@ -1956,3 +1956,60 @@
     transition-duration: .01ms !important;
   }
 }
+
+
+.ws-fea-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.ws-fea-form > strong {
+  margin-top: 5px;
+  color: #d7e6e9;
+  font-size: 10px;
+}
+.ws-fea-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.ws-fea-field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #9aadb3;
+  font-size: 9px;
+}
+.ws-fea-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 29px;
+  padding: 5px 7px;
+  border: 1px solid #29434b;
+  border-radius: 4px;
+  color: #e3edef;
+  background: #071318;
+}
+.ws-fea-form button {
+  min-height: 31px;
+  padding: 6px 10px;
+  border: 1px solid #24766f;
+  border-radius: 5px;
+  color: #d9fffa;
+  background: #0c3938;
+  cursor: pointer;
+}
+.ws-fea-form button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+.ws-fea-section .ws-validation-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+}
+@media (max-width: 420px) {
+  .ws-fea-grid { grid-template-columns: minmax(0, 1fr); }
+}
