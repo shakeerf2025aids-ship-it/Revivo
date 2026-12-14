@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import {
+  calibrateReconstruction,
   cleanupReconstructionIntermediates,
   createPlyTestFixture,
   createReconstruction,
@@ -25,6 +26,7 @@ import {
 import StatusBadge from '../common/StatusBadge'
 import {
   classifyArtifactBadge,
+  formatDataOriginLabel,
   formatRegisteredViewsSummary,
   formatTuple,
   validateImageFile,
@@ -65,6 +67,12 @@ export default function ReconstructionSection({
     outlier_std_ratio: 2.5,
     downsample_voxel_size: '',
     surface_method: 'scipy_alpha_shape',
+  })
+  const [calibrationInput, setCalibrationInput] = useState({
+    reference_length: '100',
+    units: 'millimeters',
+    axis: 'bbox_max_extent',
+    notes: '',
   })
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [geometryDetails, setGeometryDetails] = useState(null)
@@ -414,6 +422,41 @@ export default function ReconstructionSection({
     onNotice?.(`Inspecting ${artifact.label} in Original Design viewport.`)
   }
 
+  async function handleApplyScaleCalibration() {
+    if (!reconstruction?.reconstruction_id) return
+    const refVal = Number(calibrationInput.reference_length)
+    if (!Number.isFinite(refVal) || refVal <= 0) {
+      setRequestError('Enter a positive reference length (> 0) before applying scale calibration.')
+      return
+    }
+    setRequestError('')
+    setIsSubmitting(true)
+
+    try {
+      const updated = await calibrateReconstruction(reconstruction.reconstruction_id, {
+        reference_length: refVal,
+        units: calibrationInput.units,
+        axis: calibrationInput.axis,
+        notes: calibrationInput.notes.trim() || null,
+      })
+      const calArtifact = updated.artifacts?.find((a) => a.artifact_kind === 'calibrated_model') || null
+      onReconstructionChange({
+        ...updated,
+        selected_artifact: calArtifact,
+      })
+      setGeometryDetails(updated.geometry_metadata ?? null)
+      onNotice?.(
+        `Applied user reference scale (${refVal} ${calibrationInput.units} on ${calibrationInput.axis}).`,
+      )
+    } catch (error) {
+      const msg = error?.message || 'Unable to apply scale calibration.'
+      setRequestError(msg)
+      onNotice?.(msg)
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
   const activeGeo = geometryDetails || reconstruction?.geometry_metadata
   const jobStatus = reconstruction?.status
   const canUpdateAssumptions =
@@ -480,16 +523,32 @@ export default function ReconstructionSection({
         </label>
       </div>
 
-      {mode === 'multi_view_photogrammetry' && capabilities && !capabilities.colmap_available && (
+      {mode === 'multi_view_photogrammetry' && capabilities && (
         <div className="ws-subblock" style={{ marginTop: 8 }}>
           <div className="ws-subblock-head">
             <strong>COLMAP Runtime Status</strong>
-            <span className="ws-provenance-tag ws-provenance-tag--user_provided">unavailable</span>
+            <span className="ws-provenance-tag ws-provenance-tag--user_provided">
+              {capabilities.colmap_available ? 'operational' : 'unavailable'}
+            </span>
           </div>
           <p className="ws-muted-note">
-            {capabilities.colmap_error ||
-              'COLMAP CLI is unavailable or failed execution verification on the backend host.'}
+            {capabilities.colmap_available
+              ? `${capabilities.colmap_version || 'COLMAP CLI operational'} (${capabilities.colmap_executable_configured})`
+              : capabilities.colmap_error ||
+                'COLMAP CLI is unavailable or failed execution verification on the backend host.'}
           </p>
+          <p className="ws-muted-note">
+            CUDA GPU:{' '}
+            {capabilities.cuda_available
+              ? capabilities.cuda_device_name || 'Detected'
+              : 'Not detected'}{' '}
+            · Dense Stereo: {capabilities.colmap_dense_stereo_reason || 'Unknown'}
+          </p>
+          {capabilities.colmap_commands_verified?.length > 0 && (
+            <p className="ws-muted-note">
+              Verified commands: {capabilities.colmap_commands_verified.join(', ')}
+            </p>
+          )}
         </div>
       )}
 
@@ -906,6 +965,15 @@ export default function ReconstructionSection({
           <div className="ws-result-card-head">
             <h4>Geometry Metadata</h4>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <span
+                className={`ws-provenance-tag ${
+                  reconstruction.is_synthetic_test_fixture
+                    ? 'ws-provenance-tag--estimated'
+                    : 'ws-provenance-tag--calculated'
+                }`}
+              >
+                {formatDataOriginLabel(reconstruction.quality_report, reconstruction)}
+              </span>
               {reconstruction.is_synthetic_test_fixture && (
                 <span className="ws-provenance-tag ws-provenance-tag--estimated">
                   synthetic_test_fixture
@@ -1016,6 +1084,19 @@ export default function ReconstructionSection({
                         >
                           {isActiveArtifact ? 'Viewing in 3D' : 'Inspect in 3D'}
                         </button>
+                        {art.available_formats?.map((fmt) => (
+                          <a
+                            className="ws-subtle-button"
+                            download={`rivivo_${reconstruction.reconstruction_id.slice(0, 8)}_${art.artifact_kind}.${fmt}`}
+                            href={getApiUrl(
+                              `/api/reconstructions/${reconstruction.reconstruction_id}/model?artifact=${art.artifact_kind}&format=${fmt}`,
+                            )}
+                            key={`${art.artifact_kind}-${fmt}`}
+                          >
+                            <Download aria-hidden="true" size={12} />
+                            {fmt.toUpperCase()}
+                          </a>
+                        ))}
                       </div>
                     </li>
                   )
@@ -1182,6 +1263,143 @@ export default function ReconstructionSection({
                   </div>
                 )}
               </dl>
+            </div>
+          )}
+
+          {reconstruction.mode !== 'local_ply_preview' && (
+            <div className="ws-subblock">
+              <div className="ws-subblock-head">
+                <strong>Scale Calibration (Physical Reference)</strong>
+                <span className="ws-provenance-tag ws-provenance-tag--user_provided">
+                  {reconstruction.scale_calibration_status === 'calibrated'
+                    ? 'user_provided'
+                    : 'uncalibrated'}
+                </span>
+              </div>
+              <p className="ws-muted-note">
+                {reconstruction.scale_calibration_status === 'calibrated' &&
+                reconstruction.scale_calibration_record
+                  ? `Calibrated (${reconstruction.scale_calibration_record.reference_value} ${reconstruction.scale_calibration_record.reference_units} on ${reconstruction.scale_calibration_record.reference_axis}; scale factor ${reconstruction.scale_calibration_record.scale_factor}). Source artifacts remain unmodified.`
+                  : 'Geometry is currently in uncalibrated arbitrary_model_units. Enter a known reference length along a supported axis to calibrate.'}
+              </p>
+              <div className="ws-context-fields" style={{ marginTop: 6 }}>
+                <label className="ws-field-row" htmlFor="cal-ref-len">
+                  <span>Reference Length</span>
+                  <input
+                    disabled={isSubmitting}
+                    id="cal-ref-len"
+                    max="100000"
+                    min="0.001"
+                    onChange={(e) =>
+                      setCalibrationInput((curr) => ({ ...curr, reference_length: e.target.value }))
+                    }
+                    step="0.5"
+                    type="number"
+                    value={calibrationInput.reference_length}
+                  />
+                </label>
+                <label className="ws-field-row" htmlFor="cal-units">
+                  <span>Units</span>
+                  <select
+                    disabled={isSubmitting}
+                    id="cal-units"
+                    onChange={(e) =>
+                      setCalibrationInput((curr) => ({ ...curr, units: e.target.value }))
+                    }
+                    value={calibrationInput.units}
+                  >
+                    <option value="millimeters">millimeters</option>
+                    <option value="meters">meters</option>
+                  </select>
+                </label>
+                <label className="ws-field-row" htmlFor="cal-axis">
+                  <span>Reference Axis</span>
+                  <select
+                    disabled={isSubmitting}
+                    id="cal-axis"
+                    onChange={(e) =>
+                      setCalibrationInput((curr) => ({ ...curr, axis: e.target.value }))
+                    }
+                    value={calibrationInput.axis}
+                  >
+                    <option value="bbox_max_extent">Max BBox Extent</option>
+                    <option value="bbox_x">X Extent</option>
+                    <option value="bbox_y">Y Extent</option>
+                    <option value="bbox_z">Z Extent</option>
+                  </select>
+                </label>
+              </div>
+              <div className="ws-export-row" style={{ marginTop: 6 }}>
+                <button
+                  className="ws-subtle-button"
+                  disabled={isSubmitting}
+                  onClick={handleApplyScaleCalibration}
+                  type="button"
+                >
+                  Apply Scale Calibration
+                </button>
+              </div>
+            </div>
+          )}
+
+          {reconstruction.quality_report && (
+            <div className="ws-subblock">
+              <div className="ws-subblock-head">
+                <strong>Reconstruction Quality &amp; Telemetry</strong>
+                <span className="ws-provenance-tag ws-provenance-tag--calculated">
+                  {reconstruction.quality_report.is_real_photogrammetry
+                    ? 'real_photogrammetry'
+                    : reconstruction.quality_report.data_origin}
+                </span>
+              </div>
+              <dl className="ws-analysis-fields">
+                <div>
+                  <dt>Origin Classification</dt>
+                  <dd>{formatDataOriginLabel(reconstruction.quality_report, reconstruction)}</dd>
+                </div>
+                <div>
+                  <dt>Input / Registered Images</dt>
+                  <dd>
+                    {reconstruction.quality_report.input_image_count} input ·{' '}
+                    {reconstruction.quality_report.registered_image_count ?? '—'} registered
+                  </dd>
+                </div>
+                <div>
+                  <dt>Sparse / Dense Points</dt>
+                  <dd>
+                    {reconstruction.quality_report.sparse_point_count ?? '—'} sparse ·{' '}
+                    {reconstruction.quality_report.dense_point_count ?? '—'} dense
+                  </dd>
+                </div>
+                <div>
+                  <dt>Surface Mesh Topology</dt>
+                  <dd>
+                    {reconstruction.quality_report.surface_mesh_vertex_count ?? '—'} verts ·{' '}
+                    {reconstruction.quality_report.surface_mesh_face_count ?? '—'} faces ·{' '}
+                    {reconstruction.quality_report.connected_components ?? '—'} comp. ·{' '}
+                    {reconstruction.quality_report.watertight === null
+                      ? '—'
+                      : reconstruction.quality_report.watertight
+                        ? 'Watertight'
+                        : 'Open shell'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Scale Calibration</dt>
+                  <dd>
+                    {reconstruction.quality_report.scale_calibrated
+                      ? `Calibrated (${activeGeo.model_units})`
+                      : 'Uncalibrated (arbitrary_model_units)'}
+                  </dd>
+                </div>
+              </dl>
+              {reconstruction.quality_report.warnings?.length > 0 && (
+                <ul className="ws-limitations-list" style={{ marginTop: 6 }}>
+                  {reconstruction.quality_report.warnings.map((w, idx) => (
+                    <li key={`qwarn-${idx}`}>{w}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 

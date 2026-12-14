@@ -69,7 +69,10 @@ Returns `GeometryMetadataResponse` (`vertex_count`, `face_count`, `point_count`,
 Streams the requested artifact (`sparse_point_cloud`, `dense_point_cloud_raw`, `dense_point_cloud_filtered`, `surface_mesh`, `approx_mesh`, `synthetic_fixture`) or the primary stage output in `glb`, `stl`, or `ply`.
 
 ### `POST /api/reconstructions/{reconstruction_id}/surface-mesh`
-Filters and optionally voxel-downsamples an existing completed point-cloud reconstruction (preserving its unmodified source artifact) and generates a validated surface triangle mesh (`scipy_alpha_shape` on CPU or `colmap_poisson`). Returns updated `ReconstructionResponse` with `point_cloud_report`, `surface_mesh_report`, and separate `artifacts`.
+Filters and optionally voxel-downsamples an existing completed point-cloud reconstruction (preserving its unmodified source artifact) and generates a validated surface triangle mesh (`scipy_alpha_shape` on CPU or `colmap_poisson`). Returns updated `ReconstructionResponse` with `point_cloud_report`, `surface_mesh_report`, `quality_report`, and separate `artifacts`.
+
+### `POST /api/reconstructions/{reconstruction_id}/calibrate`
+Applies user-provided physical scale (`reference_length`, `units` in `millimeters` | `meters`, `axis` in `bbox_max_extent` | `bbox_x` | `bbox_y` | `bbox_z`) to a completed geometry, rejecting near-zero/unsupported reference axes (`422`), preserving original source artifacts untouched, exporting a separate `calibrated_model` artifact, distinguishing `user_provided` reference measurements from uniformly scaled `estimated` dimensions, and updating `quality_report`.
 
 ### `PATCH /api/reconstructions/{reconstruction_id}/assumptions`
 Regenerates Mode A approximate geometry using updated `SingleViewAssumptions` JSON.

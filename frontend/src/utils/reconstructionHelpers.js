@@ -51,9 +51,30 @@ export function classifyArtifactBadge(artifactKind) {
       return 'dense_filtered'
     case 'surface_mesh':
       return 'surface_mesh'
+    case 'calibrated_model':
+      return 'calibrated_model'
     case 'synthetic_fixture':
       return 'synthetic_fixture'
     default:
       return 'approx_mesh'
+  }
+}
+
+export function formatDataOriginLabel(qualityReport, reconstruction) {
+  const origin =
+    qualityReport?.data_origin ||
+    (reconstruction?.is_synthetic_test_fixture || reconstruction?.mode === 'synthetic_ply_fixture'
+      ? 'synthetic_test_fixture'
+      : reconstruction?.mode === 'single_image_approx'
+        ? 'single_image_approximation'
+        : 'real_photogrammetry')
+
+  switch (origin) {
+    case 'synthetic_test_fixture':
+      return 'Synthetic Test Fixture'
+    case 'single_image_approximation':
+      return 'Single-Image Approximation'
+    default:
+      return 'Real Photogrammetry'
   }
 }

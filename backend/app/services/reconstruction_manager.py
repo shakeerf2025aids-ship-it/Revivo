@@ -18,9 +18,14 @@ from app.schemas.reconstruction import (
     ReconstructionArtifactKind,
     ReconstructionMode,
     ReconstructionResponse,
+    ScaleCalibrationRequest,
     SingleViewAssumptions,
     SourceImageReference,
     SurfaceMeshRequest,
+)
+from app.services.calibration_service import (
+    build_reconstruction_quality_report,
+    calibrate_reconstruction_geometry,
 )
 from app.services.mesh_service import (
     GeometryProcessingError,
@@ -91,12 +96,16 @@ class ReconstructionManager:
     def _metadata_path(self, settings: Settings, reconstruction_id: str) -> Path:
         return self._job_dir(settings.models_storage_dir, reconstruction_id) / "metadata.json"
 
-    def _save_job(self, settings: Settings, response: ReconstructionResponse) -> None:
-        job_dir = self._job_dir(settings.models_storage_dir, response.reconstruction_id)
+    def _save_job(self, settings: Settings, response: ReconstructionResponse) -> ReconstructionResponse:
+        enriched = response.model_copy(
+            update={"quality_report": build_reconstruction_quality_report(response)}
+        )
+        job_dir = self._job_dir(settings.models_storage_dir, enriched.reconstruction_id)
         job_dir.mkdir(parents=True, exist_ok=True)
         meta_path = job_dir / "metadata.json"
         with self._lock:
-            meta_path.write_text(response.model_dump_json(indent=2), encoding="utf-8")
+            meta_path.write_text(enriched.model_dump_json(indent=2), encoding="utf-8")
+        return enriched
 
     def create_queued_job(
         self,
@@ -133,8 +142,7 @@ class ReconstructionManager:
             editable_assumptions=assumptions if mode == "single_image_approx" else None,
             capabilities=capabilities,
         )
-        self._save_job(settings, initial)
-        return initial
+        return self._save_job(settings, initial)
 
     def run_job(
         self,
@@ -165,8 +173,7 @@ class ReconstructionManager:
                 assumptions=assumptions,
                 multiview_options=multiview_options,
             )
-            self._save_job(settings, result)
-            return result
+            return self._save_job(settings, result)
         except Exception as exc:
             logger.exception("Reconstruction job %s failed unexpectedly.", reconstruction_id)
             failed = ReconstructionResponse(
@@ -179,8 +186,7 @@ class ReconstructionManager:
                 editable_assumptions=assumptions if mode == "single_image_approx" else None,
                 capabilities=get_geometry_capabilities(settings),
             )
-            self._save_job(settings, failed)
-            return failed
+            return self._save_job(settings, failed)
 
     def get_job(self, reconstruction_id: str, settings: Settings) -> ReconstructionResponse:
         meta_path = self._metadata_path(settings, reconstruction_id)
@@ -226,6 +232,7 @@ class ReconstructionManager:
             "dense_point_cloud_raw": "dense_point_cloud",
             "dense_point_cloud_filtered": "dense_filtered",
             "surface_mesh": "surface_mesh",
+            "calibrated_model": "calibrated_model",
             "synthetic_fixture": "synthetic_fixture",
         }
 
@@ -261,7 +268,13 @@ class ReconstructionManager:
                     code="format_not_available",
                 )
 
-            if job.mode == "single_image_approx":
+            if (
+                job.scale_calibration_record
+                and job.scale_calibration_record.calibrated
+                and (model_dir / f"calibrated_model.{target_format}").is_file()
+            ):
+                candidate_name = f"calibrated_model.{target_format}"
+            elif job.mode == "single_image_approx":
                 candidate_name = f"approx_model.{target_format}"
             elif job.mode == "synthetic_ply_fixture":
                 if job.surface_mesh_report and job.surface_mesh_report.succeeded and target_format in ("glb", "stl"):
@@ -346,8 +359,7 @@ class ReconstructionManager:
             capabilities=get_geometry_capabilities(settings),
             is_synthetic_test_fixture=True,
         )
-        self._save_job(settings, response)
-        return response
+        return self._save_job(settings, response)
 
     def update_single_view_assumptions(
         self,
@@ -434,7 +446,7 @@ class ReconstructionManager:
         artifacts = [
             a
             for a in job.artifacts
-            if a.artifact_kind not in ("dense_point_cloud_filtered", "surface_mesh")
+            if a.artifact_kind not in ("dense_point_cloud_filtered", "surface_mesh", "calibrated_model")
         ]
 
         filter_started = time.perf_counter()
@@ -567,8 +579,8 @@ class ReconstructionManager:
             geometry=surface_mesh,
             model_format="glb",
             available_formats=["glb", "stl", "ply"],
-            model_units=job.model_units,
-            scale_calibrated=job.scale_calibration_status == "calibrated",
+            model_units="arbitrary_model_units",
+            scale_calibrated=False,
             cleanup_report=mesh_cleanup,
         )
         artifacts.append(
@@ -583,8 +595,8 @@ class ReconstructionManager:
                 face_count=surface_meta.face_count,
                 point_count=None,
                 bounding_box=surface_meta.bounding_box,
-                model_units=job.model_units,
-                scale_calibration_status=job.scale_calibration_status,
+                model_units="arbitrary_model_units",
+                scale_calibration_status="uncalibrated",
                 is_source_preserved=False,
                 notes=[
                     f"Watertight: {surface_report.is_watertight} · Components: {surface_report.connected_components}"
@@ -602,6 +614,9 @@ class ReconstructionManager:
                 "face_count": surface_meta.face_count,
                 "point_count": pc_report.downsampled_point_count,
                 "bounding_box": surface_meta.bounding_box,
+                "model_units": "arbitrary_model_units",
+                "scale_calibration_status": "uncalibrated",
+                "scale_calibration_record": None,
                 "reconstruction_method": f"{prefix}{surface_report.method}",
                 "reconstruction_stage": "surface_mesh",
                 "geometry_metadata": surface_meta,
@@ -614,8 +629,31 @@ class ReconstructionManager:
                 ),
             }
         )
-        self._save_job(settings, updated_job)
-        return updated_job
+        return self._save_job(settings, updated_job)
+
+    def calibrate_job(
+        self,
+        reconstruction_id: str,
+        request: ScaleCalibrationRequest,
+        settings: Settings,
+    ) -> ReconstructionResponse:
+        job = self.get_job(reconstruction_id, settings)
+        if job.status != "completed":
+            raise ReconstructionJobError(
+                f"Scale calibration requires a completed reconstruction (current status: '{job.status}').",
+                status_code=409,
+                code="job_not_completed",
+            )
+        model_dir = self._job_dir(settings.models_storage_dir, reconstruction_id)
+        try:
+            calibrated = calibrate_reconstruction_geometry(
+                job=job,
+                request=request,
+                model_dir=model_dir,
+            )
+        except GeometryProcessingError as exc:
+            raise ReconstructionJobError(exc.message, status_code=exc.status_code, code=exc.code) from exc
+        return self._save_job(settings, calibrated)
 
 
 reconstruction_manager = ReconstructionManager()

@@ -39,6 +39,18 @@ def is_open3d_available() -> bool:
         return False
 
 
+KNOWN_COLMAP_COMMANDS = (
+    "feature_extractor",
+    "exhaustive_matcher",
+    "mapper",
+    "model_converter",
+    "image_undistorter",
+    "patch_match_stereo",
+    "stereo_fusion",
+    "poisson_mesher",
+)
+
+
 @dataclass(frozen=True)
 class ColmapProbeResult:
     configured_executable: str
@@ -46,6 +58,32 @@ class ColmapProbeResult:
     operational: bool
     version: str | None
     error: str | None
+    commands_verified: tuple[str, ...] = ()
+    cuda_available: bool = False
+    cuda_device_name: str | None = None
+    dense_stereo_supported: bool = False
+    dense_stereo_reason: str | None = None
+
+
+def probe_cuda_device() -> tuple[bool, str | None]:
+    """Detect whether an NVIDIA CUDA GPU is visible via nvidia-smi without modifying security settings."""
+    nvsmi = shutil.which("nvidia-smi")
+    if not nvsmi:
+        return False, None
+    try:
+        proc = subprocess.run(
+            [nvsmi, "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            first_gpu = proc.stdout.strip().splitlines()[0].strip()[:120]
+            return True, first_gpu
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    return False, None
 
 
 def resolve_colmap_executable(executable: str) -> str | None:
@@ -71,11 +109,13 @@ def build_colmap_command(
 
 def probe_colmap_executable(settings: Settings | None = None) -> ColmapProbeResult:
     """
-    Verify both presence and execution of the configured COLMAP binary or launcher.
+    Verify both presence and execution of the configured COLMAP binary or launcher,
+    inspect available command capabilities, and check CUDA/dense stereo compatibility.
 
     Never reports COLMAP as operational merely because a file path exists.
     """
     active = settings or get_settings()
+    cuda_ok, cuda_name = probe_cuda_device()
     configured = (active.colmap_executable or "colmap").strip() or "colmap"
     resolved = resolve_colmap_executable(configured)
     if resolved is None:
@@ -85,6 +125,12 @@ def probe_colmap_executable(settings: Settings | None = None) -> ColmapProbeResu
             operational=False,
             version=None,
             error=f"Configured COLMAP executable '{configured}' was not found.",
+            cuda_available=cuda_ok,
+            cuda_device_name=cuda_name,
+            dense_stereo_supported=False,
+            dense_stereo_reason=(
+                "COLMAP CLI is not installed on the host, so dense stereo cannot run."
+            ),
         )
 
     cmd = build_colmap_command(resolved, ["-h"])
@@ -103,6 +149,10 @@ def probe_colmap_executable(settings: Settings | None = None) -> ColmapProbeResu
             operational=False,
             version=None,
             error="COLMAP verification probe timed out.",
+            cuda_available=cuda_ok,
+            cuda_device_name=cuda_name,
+            dense_stereo_supported=False,
+            dense_stereo_reason="COLMAP verification probe timed out.",
         )
     except OSError as exc:
         return ColmapProbeResult(
@@ -111,6 +161,10 @@ def probe_colmap_executable(settings: Settings | None = None) -> ColmapProbeResu
             operational=False,
             version=None,
             error=f"COLMAP launcher failed to start: {exc}",
+            cuda_available=cuda_ok,
+            cuda_device_name=cuda_name,
+            dense_stereo_supported=False,
+            dense_stereo_reason=f"COLMAP launcher failed to start: {exc}",
         )
 
     combined = (proc.stdout or proc.stderr or "").strip()
@@ -123,7 +177,40 @@ def probe_colmap_executable(settings: Settings | None = None) -> ColmapProbeResu
             operational=False,
             version=None,
             error=f"COLMAP probe exited with code {proc.returncode}: {detail}",
+            cuda_available=cuda_ok,
+            cuda_device_name=cuda_name,
+            dense_stereo_supported=False,
+            dense_stereo_reason=f"COLMAP probe failed (exit code {proc.returncode}).",
         )
+
+    # Optionally inspect `colmap help` output for command subcommands if `-h` did not list them.
+    help_text = combined
+    if "feature_extractor" not in help_text:
+        try:
+            help_proc = subprocess.run(
+                build_colmap_command(resolved, ["help"]),
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            help_text = f"{help_text}\n{help_proc.stdout or ''}\n{help_proc.stderr or ''}"
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+
+    lower_help = help_text.lower()
+    verified_cmds = tuple(cmd_name for cmd_name in KNOWN_COLMAP_COMMANDS if cmd_name in lower_help)
+    without_cuda = "without cuda" in lower_help or "no cuda" in lower_help
+    has_patch_match = ("patch_match_stereo" in verified_cmds) or (len(verified_cmds) == 0)
+    dense_supported = bool(cuda_ok and not without_cuda and has_patch_match)
+    if without_cuda:
+        dense_reason = "COLMAP build reports CUDA disabled; patch_match_stereo requires CUDA."
+    elif not cuda_ok:
+        dense_reason = "No CUDA GPU detected via nvidia-smi; COLMAP patch_match_stereo requires CUDA."
+    elif not has_patch_match:
+        dense_reason = "COLMAP help output did not report patch_match_stereo command support."
+    else:
+        dense_reason = f"CUDA GPU available ({cuda_name}); COLMAP patch_match_stereo candidate compatible."
 
     return ColmapProbeResult(
         configured_executable=configured,
@@ -131,6 +218,11 @@ def probe_colmap_executable(settings: Settings | None = None) -> ColmapProbeResu
         operational=True,
         version=first_line or "COLMAP CLI operational",
         error=None,
+        commands_verified=verified_cmds,
+        cuda_available=cuda_ok,
+        cuda_device_name=cuda_name,
+        dense_stereo_supported=dense_supported,
+        dense_stereo_reason=dense_reason,
     )
 
 
@@ -157,6 +249,11 @@ def get_geometry_capabilities(settings: Settings | None = None) -> Reconstructio
         colmap_version=probe.version if probe.operational else None,
         colmap_error=probe.error,
         colmap_cpu_only_default=not active.colmap_use_gpu,
+        cuda_available=probe.cuda_available,
+        cuda_device_name=probe.cuda_device_name,
+        colmap_dense_stereo_supported=probe.dense_stereo_supported,
+        colmap_dense_stereo_reason=probe.dense_stereo_reason,
+        colmap_commands_verified=list(probe.commands_verified),
         supported_export_formats=["glb", "stl", "ply"],
         supported_surface_methods=surface_methods,
     )
