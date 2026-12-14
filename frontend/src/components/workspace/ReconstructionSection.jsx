@@ -15,6 +15,7 @@ import {
   cleanupReconstructionIntermediates,
   createPlyTestFixture,
   createReconstruction,
+  generateSurfaceMesh,
   getApiUrl,
   getReconstructionCapabilities,
   getReconstructionGeometry,
@@ -23,6 +24,7 @@ import {
 } from '../../services/api'
 import StatusBadge from '../common/StatusBadge'
 import {
+  classifyArtifactBadge,
   formatRegisteredViewsSummary,
   formatTuple,
   validateImageFile,
@@ -51,6 +53,19 @@ export default function ReconstructionSection({
     calibrated_base_length_mm: '',
   })
   const [suggestedFromAnalysis, setSuggestedFromAnalysis] = useState('')
+  const [multiviewOptions, setMultiviewOptions] = useState({
+    target: 'sparse_only',
+    enable_outlier_filtering: true,
+    outlier_std_ratio: 2.5,
+    downsample_voxel_size: '',
+    surface_method: 'auto',
+  })
+  const [meshOptions, setMeshOptions] = useState({
+    enable_outlier_filtering: true,
+    outlier_std_ratio: 2.5,
+    downsample_voxel_size: '',
+    surface_method: 'scipy_alpha_shape',
+  })
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [geometryDetails, setGeometryDetails] = useState(null)
   const [requestError, setRequestError] = useState('')
@@ -102,7 +117,7 @@ export default function ReconstructionSection({
       const fixture = await createPlyTestFixture(kind)
       onReconstructionChange(fixture)
       setGeometryDetails(fixture.geometry_metadata ?? null)
-      onNotice?.(`Loaded synthetic ${kind === 'point_cloud' ? 'point-cloud' : 'mesh'} PLY test fixture.`)
+      onNotice?.(`Loaded synthetic ${kind === 'mesh' ? 'mesh' : 'point-cloud'} PLY test fixture.`)
     } catch (error) {
       const msg = error?.message || 'Unable to load synthetic PLY fixture.'
       setRequestError(msg)
@@ -286,6 +301,7 @@ export default function ReconstructionSection({
         mode,
         files,
         assumptions: mode === 'single_image_approx' ? buildAssumptionsPayload() : undefined,
+        multiviewOptions: mode === 'multi_view_photogrammetry' ? multiviewOptions : undefined,
       })
       onReconstructionChange(created)
       const finalJob = await pollUntilSettled(created.reconstruction_id)
@@ -350,29 +366,52 @@ export default function ReconstructionSection({
     }
   }
 
-  async function handleCleanupIntermediates() {
+  async function handleGenerateSurfaceMesh() {
     if (!reconstruction?.reconstruction_id) return
     setRequestError('')
     setIsSubmitting(true)
 
     try {
-      const cleaned = await cleanupReconstructionIntermediates(reconstruction.reconstruction_id)
-      onReconstructionChange({
-        ...reconstruction,
-        intermediate_artifacts_retained: cleaned.intermediate_artifacts_retained,
+      const rawVoxel = String(meshOptions.downsample_voxel_size ?? '').trim()
+      const updated = await generateSurfaceMesh(reconstruction.reconstruction_id, {
+        enable_outlier_filtering: Boolean(meshOptions.enable_outlier_filtering),
+        outlier_std_ratio: Number(meshOptions.outlier_std_ratio) || 2.5,
+        downsample_voxel_size: rawVoxel && Number(rawVoxel) > 0 ? Number(rawVoxel) : null,
+        surface_method: meshOptions.surface_method,
       })
+      const meshArtifact = updated.artifacts?.find((a) => a.artifact_kind === 'surface_mesh') || null
+      onReconstructionChange({
+        ...updated,
+        selected_artifact: meshArtifact,
+      })
+      setGeometryDetails(updated.geometry_metadata ?? null)
       onNotice?.(
-        cleaned.removed_paths?.length > 0
-          ? `Removed intermediate artifacts (${cleaned.removed_paths.join(', ')}); final model preserved.`
-          : 'No intermediate artifacts remained on disk.',
+        `Generated surface mesh (${updated.surface_mesh_report?.face_count ?? 0} faces, ${
+          updated.surface_mesh_report?.is_watertight ? 'watertight' : 'open shell'
+        }).`,
       )
     } catch (error) {
-      const msg = error?.message || 'Unable to remove intermediate artifacts.'
+      const msg = error?.message || 'Surface mesh generation failed.'
       setRequestError(msg)
       onNotice?.(msg)
+      try {
+        const refreshed = await getReconstructionStatus(reconstruction.reconstruction_id)
+        onReconstructionChange(refreshed)
+      } catch {
+        // Keep current state if status refresh fails.
+      }
     } finally {
       setIsSubmitting(false)
     }
+  }
+
+  function handleInspectArtifact(artifact) {
+    if (!reconstruction || !artifact) return
+    onReconstructionChange({
+      ...reconstruction,
+      selected_artifact: artifact,
+    })
+    onNotice?.(`Inspecting ${artifact.label} in Original Design viewport.`)
   }
 
   const activeGeo = geometryDetails || reconstruction?.geometry_metadata
@@ -435,6 +474,7 @@ export default function ReconstructionSection({
                   ? `Ordered photo set · ${capabilities.colmap_version || 'COLMAP operational'}`
                   : 'Ordered photo set · COLMAP not operational on host'
                 : 'Ordered photo set · SfM photogrammetry'}
+              {capabilities?.colmap_cpu_only_default ? ' · CPU-safe defaults' : ''}
             </span>
           </div>
         </label>
@@ -626,6 +666,62 @@ export default function ReconstructionSection({
               ))}
             </ul>
           )}
+
+          <div className="ws-context-fields" style={{ marginTop: 8 }}>
+            <label className="ws-field-row" htmlFor="mv-target">
+              <span>Pipeline Target</span>
+              <select
+                disabled={isSubmitting}
+                id="mv-target"
+                onChange={(e) =>
+                  setMultiviewOptions((curr) => ({ ...curr, target: e.target.value }))
+                }
+                value={multiviewOptions.target}
+              >
+                <option value="sparse_only">Sparse SfM Point Cloud Only</option>
+                <option value="dense_point_cloud">Dense MVS + Point Cloud Filtering</option>
+                <option value="dense_and_mesh">Dense MVS + Surface Mesh Generation</option>
+              </select>
+            </label>
+            {multiviewOptions.target !== 'sparse_only' && (
+              <>
+                <label className="ws-field-row" htmlFor="mv-voxel-size">
+                  <span>Voxel Downsample (opt.)</span>
+                  <input
+                    disabled={isSubmitting}
+                    id="mv-voxel-size"
+                    max="10"
+                    min="0.001"
+                    onChange={(e) =>
+                      setMultiviewOptions((curr) => ({
+                        ...curr,
+                        downsample_voxel_size: e.target.value,
+                      }))
+                    }
+                    placeholder="Off"
+                    step="0.01"
+                    type="number"
+                    value={multiviewOptions.downsample_voxel_size}
+                  />
+                </label>
+                <label className="ws-field-row" htmlFor="mv-surface-method">
+                  <span>Surface Mesh Method</span>
+                  <select
+                    disabled={isSubmitting || multiviewOptions.target !== 'dense_and_mesh'}
+                    id="mv-surface-method"
+                    onChange={(e) =>
+                      setMultiviewOptions((curr) => ({ ...curr, surface_method: e.target.value }))
+                    }
+                    value={multiviewOptions.surface_method}
+                  >
+                    <option value="auto">Auto (CPU SciPy Alpha-Shape)</option>
+                    <option value="scipy_alpha_shape">SciPy Alpha-Shape (CPU)</option>
+                    <option value="colmap_poisson">COLMAP Poisson Mesher</option>
+                  </select>
+                </label>
+              </>
+            )}
+          </div>
         </div>
       )}
 
@@ -709,6 +805,14 @@ export default function ReconstructionSection({
           <button
             className="ws-subtle-button"
             disabled={isSubmitting}
+            onClick={() => handleLoadSyntheticPlyFixture('dense_point_cloud')}
+            type="button"
+          >
+            Load Synthetic Dense Cloud
+          </button>
+          <button
+            className="ws-subtle-button"
+            disabled={isSubmitting}
             onClick={() => plyPreviewInputRef.current?.click()}
             type="button"
           >
@@ -759,6 +863,40 @@ export default function ReconstructionSection({
                 <li key={`recon-diag-${idx}`}>{diag}</li>
               ))}
             </ul>
+          )}
+          {reconstruction.stages?.length > 0 && (
+            <div className="ws-subblock" style={{ marginTop: 6 }}>
+              <strong>Stage Execution Log</strong>
+              <ul className="ws-limitations-list">
+                {reconstruction.stages.map((st, idx) => (
+                  <li key={`fail-stage-${idx}`}>
+                    <strong>{st.stage}</strong>: {st.status}
+                    {st.exit_code !== null && st.exit_code !== undefined ? ` (exit ${st.exit_code})` : ''}
+                    {st.duration_seconds !== null && st.duration_seconds !== undefined
+                      ? ` · ${st.duration_seconds}s`
+                      : ''}
+                    {st.error ? ` — ${st.error}` : ''}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {reconstruction.artifacts?.length > 0 && (
+            <div className="ws-subblock" style={{ marginTop: 6 }}>
+              <strong>Verified Artifacts Preserved Before Failure</strong>
+              <div className="ws-export-row" style={{ marginTop: 4 }}>
+                {reconstruction.artifacts.map((art) => (
+                  <button
+                    className="ws-subtle-button"
+                    key={art.artifact_kind}
+                    onClick={() => handleInspectArtifact(art)}
+                    type="button"
+                  >
+                    Inspect {art.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -842,6 +980,210 @@ export default function ReconstructionSection({
               </div>
             )}
           </dl>
+
+          {reconstruction.artifacts?.length > 0 && (
+            <div className="ws-subblock">
+              <div className="ws-subblock-head">
+                <strong>Sparse / Dense / Mesh Artifacts</strong>
+                <span className="ws-provenance-tag ws-provenance-tag--calculated">
+                  {reconstruction.artifacts.length} artifacts
+                </span>
+              </div>
+              <ul className="ws-analysis-list">
+                {reconstruction.artifacts.map((art) => {
+                  const isActiveArtifact =
+                    reconstruction.selected_artifact?.artifact_kind === art.artifact_kind
+                  return (
+                    <li key={art.artifact_kind}>
+                      <div className="ws-subblock-head">
+                        <strong>{art.label}</strong>
+                        <span className="ws-provenance-tag ws-provenance-tag--calculated">
+                          {classifyArtifactBadge(art.artifact_kind)}
+                        </span>
+                      </div>
+                      <p className="ws-muted-note">
+                        {art.geometry_type === 'triangle_mesh'
+                          ? `${art.vertex_count ?? '—'} verts · ${art.face_count ?? '—'} faces`
+                          : `${art.point_count ?? art.vertex_count ?? '—'} points (not a mesh)`}
+                        {art.is_source_preserved ? ' · unmodified source preserved' : ''}
+                      </p>
+                      <div className="ws-export-row" style={{ marginTop: 4 }}>
+                        <button
+                          className="ws-subtle-button"
+                          disabled={isSubmitting || isActiveArtifact}
+                          onClick={() => handleInspectArtifact(art)}
+                          type="button"
+                        >
+                          {isActiveArtifact ? 'Viewing in 3D' : 'Inspect in 3D'}
+                        </button>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
+
+          {reconstruction.mode !== 'single_image_approx' &&
+            reconstruction.mode !== 'local_ply_preview' && (
+              <div className="ws-subblock">
+                <div className="ws-subblock-head">
+                  <strong>Point-Cloud Filter &amp; Surface Meshing</strong>
+                  <span className="ws-provenance-tag ws-provenance-tag--calculated">cpu_scipy</span>
+                </div>
+                <p className="ws-muted-note">
+                  Removes invalid NaN/Inf points, optional outliers/downsampling, preserves original source PLY, and builds validated surface triangles.
+                </p>
+                <div className="ws-context-fields" style={{ marginTop: 6 }}>
+                  <label className="ws-field-row" htmlFor="mesh-outlier-toggle">
+                    <span>Outlier Removal</span>
+                    <input
+                      checked={meshOptions.enable_outlier_filtering}
+                      disabled={isSubmitting}
+                      id="mesh-outlier-toggle"
+                      onChange={(e) =>
+                        setMeshOptions((curr) => ({
+                          ...curr,
+                          enable_outlier_filtering: e.target.checked,
+                        }))
+                      }
+                      type="checkbox"
+                    />
+                  </label>
+                  <label className="ws-field-row" htmlFor="mesh-voxel-size">
+                    <span>Voxel Downsample (opt.)</span>
+                    <input
+                      disabled={isSubmitting}
+                      id="mesh-voxel-size"
+                      max="10"
+                      min="0.001"
+                      onChange={(e) =>
+                        setMeshOptions((curr) => ({
+                          ...curr,
+                          downsample_voxel_size: e.target.value,
+                        }))
+                      }
+                      placeholder="Off"
+                      step="0.01"
+                      type="number"
+                      value={meshOptions.downsample_voxel_size}
+                    />
+                  </label>
+                </div>
+                <div className="ws-export-row" style={{ marginTop: 6 }}>
+                  <button
+                    className="ws-subtle-button"
+                    disabled={isSubmitting}
+                    onClick={handleGenerateSurfaceMesh}
+                    type="button"
+                  >
+                    Filter Cloud &amp; Generate Surface Mesh
+                  </button>
+                </div>
+              </div>
+            )}
+
+          {reconstruction.stages?.length > 0 && (
+            <div className="ws-subblock">
+              <strong>Processing Stages</strong>
+              <ul className="ws-limitations-list">
+                {reconstruction.stages.map((st, idx) => (
+                  <li key={`stage-${idx}`}>
+                    <strong>{st.stage}</strong>: {st.status}
+                    {st.exit_code !== null && st.exit_code !== undefined ? ` (exit ${st.exit_code})` : ''}
+                    {st.duration_seconds !== null && st.duration_seconds !== undefined
+                      ? ` · ${st.duration_seconds}s`
+                      : ''}
+                    {st.error ? ` — ${st.error}` : ''}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {reconstruction.point_cloud_report && (
+            <div className="ws-subblock">
+              <div className="ws-subblock-head">
+                <strong>Point Cloud Processing</strong>
+                <span className="ws-provenance-tag ws-provenance-tag--calculated">filtered</span>
+              </div>
+              <dl className="ws-analysis-fields">
+                <div>
+                  <dt>Raw / Valid Points</dt>
+                  <dd>
+                    {reconstruction.point_cloud_report.raw_point_count} raw ·{' '}
+                    {reconstruction.point_cloud_report.valid_point_count} valid
+                  </dd>
+                </div>
+                <div>
+                  <dt>Removed Invalid / Outliers</dt>
+                  <dd>
+                    {reconstruction.point_cloud_report.removed_invalid_points} invalid ·{' '}
+                    {reconstruction.point_cloud_report.removed_outlier_points} outliers
+                  </dd>
+                </div>
+                <div>
+                  <dt>Final Point Count</dt>
+                  <dd>{reconstruction.point_cloud_report.downsampled_point_count}</dd>
+                </div>
+                <div>
+                  <dt>Filter Method</dt>
+                  <dd>{reconstruction.point_cloud_report.filter_method}</dd>
+                </div>
+              </dl>
+            </div>
+          )}
+
+          {reconstruction.surface_mesh_report && (
+            <div className="ws-subblock">
+              <div className="ws-subblock-head">
+                <strong>Surface Mesh Validation</strong>
+                <span className="ws-provenance-tag ws-provenance-tag--calculated">
+                  {reconstruction.surface_mesh_report.succeeded
+                    ? reconstruction.surface_mesh_report.is_watertight
+                      ? 'watertight'
+                      : 'open_shell'
+                    : 'failed'}
+                </span>
+              </div>
+              <dl className="ws-analysis-fields">
+                <div>
+                  <dt>Meshing Method</dt>
+                  <dd>{reconstruction.surface_mesh_report.method}</dd>
+                </div>
+                {reconstruction.surface_mesh_report.succeeded ? (
+                  <>
+                    <div>
+                      <dt>Topology</dt>
+                      <dd>
+                        {reconstruction.surface_mesh_report.connected_components ?? '—'} component(s) ·{' '}
+                        {reconstruction.surface_mesh_report.valid_normals ? 'normals OK' : 'invalid normals'} ·{' '}
+                        {reconstruction.surface_mesh_report.consistent_winding
+                          ? 'winding consistent'
+                          : 'inconsistent winding'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Watertight / Volume</dt>
+                      <dd>
+                        {reconstruction.surface_mesh_report.is_watertight ? 'Yes' : 'No (open shell)'} ·{' '}
+                        {reconstruction.surface_mesh_report.is_valid_volume ? 'Valid volume' : 'Not closed volume'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Mesh Timing</dt>
+                      <dd>{reconstruction.surface_mesh_report.processing_time_seconds ?? '—'}s</dd>
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <dt>Failure Reason</dt>
+                    <dd>{reconstruction.surface_mesh_report.failure_reason || 'Meshing failed'}</dd>
+                  </div>
+                )}
+              </dl>
+            </div>
+          )}
 
           {activeGeo.measured_values?.length > 0 && (
             <div className="ws-subblock">
