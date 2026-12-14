@@ -137,14 +137,14 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
             f"among {candidate_count} AABB candidate pair(s).",
         )
     if candidate_count == 0:
-        return 0, f"No overlapping triangle AABBs found among {face_count} faces."
+        return 0, f"No overlapping AABB pairs found among {face_count} faces."
     limitations = []
     if shared_vertex_candidates:
         limitations.append(
             f"{shared_vertex_candidates} candidate pair(s) shared one or more vertices and were not tested"
         )
     if candidate_count > shared_vertex_candidates:
-        limitations.append("coplanar overlap and other edge/triangle predicate limitations remain")
+        limitations.append("Coplanar overlaps are not tested; other edge/triangle predicate limitations remain")
     return (
         0,
         "LIMITED_CHECK: No tested edge/triangle intersections were detected, but "
