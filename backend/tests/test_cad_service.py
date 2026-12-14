@@ -22,6 +22,8 @@ class ParameterizedCadSourceTests(unittest.TestCase):
             flange_height_units=5.0,
             width_units=3.0,
             thickness_units=1.5,
+            mount_hole_diameter_units=0.8,
+            mount_hole_edge_offset_units=1.2,
         )
         source = build_parameterized_bracket_scad(assumptions)
         self.assertIn("base_length = 10;", source)
@@ -29,6 +31,13 @@ class ParameterizedCadSourceTests(unittest.TestCase):
         self.assertIn("cube([base_length, thickness, width]", source)
         self.assertIn("Dimensions use supplied model units", source)
         self.assertIn("l_bracket();", source)
+        self.assertIn("mount_hole_diameter = 0.8;", source)
+        self.assertIn("cylinder(h = thickness + 1", source)
+
+    def test_rejects_mounting_holes_that_do_not_fit_base_length(self) -> None:
+        assumptions = SingleViewAssumptions(profile_type="l_bracket", base_length_units=1.0, mount_hole_diameter_units=0.8, mount_hole_edge_offset_units=0.2)
+        with self.assertRaisesRegex(ValueError, "Base length"):
+            build_parameterized_bracket_scad(assumptions)
 
     def test_rejects_non_bracket_profile(self) -> None:
         assumptions = SingleViewAssumptions(profile_type="plate")
