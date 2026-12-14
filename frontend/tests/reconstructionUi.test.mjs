@@ -248,6 +248,9 @@ test('FEA engineering readiness UI helpers cover NOT_AVAILABLE, NOT_READY, GENER
   assert.match(feaPanelSrc, /Quality Warnings/)
   assert.match(feaPanelSrc, /Engineering Readiness Blockers/)
   assert.match(feaPanelSrc, /Structural safety: NOT VERIFIED/)
+  assert.match(feaPanelSrc, /Run Linear Static Solver \(Blocked\)/)
+  assert.match(feaPanelSrc, /Solver execution is currently blocked/)
+  assert.doesNotMatch(feaPanelSrc, /runFEASolver/)
 })
 
 test('FEA preflight workspace collects explicit material and load inputs without claiming simulation results', () => {
