@@ -339,6 +339,25 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         self.assertIn("Detected 1 non-adjacent self-intersecting triangle pair", details)
         self.assertNotIn("LIMITED_CHECK", details)
 
+    def test_coincident_coplanar_triangles_are_detected(self) -> None:
+        # Separate vertex indices represent the same triangle in the same plane.
+        # Every vertex is on the other triangle's boundary, so centroid checks
+        # are needed in addition to strict vertex and edge-crossing checks.
+        mesh = trimesh.Trimesh(
+            vertices=np.asarray(
+                [
+                    [0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0],
+                    [0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0],
+                ],
+                dtype=np.float64,
+            ),
+            faces=np.asarray([[0, 1, 2], [3, 4, 5]], dtype=np.int64),
+            process=False,
+        )
+        count, details = detect_self_intersections(mesh)
+        self.assertEqual(count, 1)
+        self.assertIn("Detected 1 non-adjacent self-intersecting triangle pair", details)
+
     def test_coplanar_non_overlapping_triangles_are_not_intersections(self) -> None:
         mesh = trimesh.Trimesh(
             vertices=np.asarray(
