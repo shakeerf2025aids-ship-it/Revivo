@@ -56,6 +56,16 @@ function buildGeometry(preview) {
   return { normalized, surfaceGeometry, lineGeometry, pointGeometry, boundaryFaces, boundaryFaceCount: boundaryFaces.length }
 }
 
+function validateRegionIds(loadIds, supportIds, preview) {
+  if (!Array.isArray(loadIds) || !Array.isArray(supportIds)) return 'Saved region data must contain node ID arrays.'
+  const validIds = new Set(preview.node_ids)
+  const validList = (ids) => ids.every((id) => Number.isSafeInteger(id) && id > 0 && validIds.has(id))
+  if (!validList(loadIds) || !validList(supportIds)) return 'Region selection contains node IDs that are not present in the current mesh.'
+  if (new Set(loadIds).size !== loadIds.length || new Set(supportIds).size !== supportIds.length) return 'Region selection contains duplicate node IDs.'
+  if (loadIds.some((id) => supportIds.includes(id))) return 'Load and support regions must not contain the same node IDs.'
+  return ''
+}
+
 function MeshScene({ preview, selectedLoad, selectedSupport, onNodeClick }) {
   const geometry = useMemo(() => buildGeometry(preview), [preview])
   const loadPositions = useMemo(() => [...selectedLoad].map((id) => geometry.normalized[preview.node_ids.indexOf(id)]).filter(Boolean).flat(), [geometry, preview.node_ids, selectedLoad])
@@ -149,9 +159,17 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
         const existing = await getFEARegionSelection(reconstructionId)
         if (!isCurrentRequest()) return
         if (existing.msh_sha256 === data.msh_sha256 && existing.source_stl_sha256 === data.source_stl_sha256) {
-          setLoadIds(existing.load_node_ids)
-          setSupportIds(existing.support_node_ids)
-          setSaved(existing)
+          const validationError = validateRegionIds(existing.load_node_ids, existing.support_node_ids, data)
+          if (validationError) {
+            setLoadIds([])
+            setSupportIds([])
+            setSaved(null)
+            setError(validationError + ' Existing saved regions were not loaded.')
+          } else {
+            setLoadIds(existing.load_node_ids)
+            setSupportIds(existing.support_node_ids)
+            setSaved(existing)
+          }
         } else {
           setLoadIds([])
           setSupportIds([])
@@ -197,6 +215,11 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
   async function saveSelection() {
     if (!preview || !loadIds.length || !supportIds.length) {
       setError('Select at least one load node and one support node.')
+      return
+    }
+    const validationError = validateRegionIds(loadIds, supportIds, preview)
+    if (validationError) {
+      setError(validationError)
       return
     }
     setBusy(true)
