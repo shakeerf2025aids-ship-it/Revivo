@@ -36,6 +36,21 @@ class FEASchemaTests(unittest.TestCase):
         self.assertEqual(request.elastic_modulus_mpa, 200000)
         self.assertEqual(request.force_z_n, -500)
 
+    def test_trims_required_text_fields(self):
+        request = valid_request(
+            material_name="  Steel grade supplied by user  ",
+            load_description="  500 N downward force at the mounting face  ",
+            support_description="  Fixed support at the two base mounting interfaces  ",
+        )
+        self.assertEqual(request.material_name, "Steel grade supplied by user")
+        self.assertFalse(request.load_description.startswith(" "))
+        self.assertFalse(request.support_description.endswith(" "))
+
+    def test_rejects_whitespace_only_required_text(self):
+        for field in ("material_name", "load_description", "support_description"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                valid_request(**{field: "   "})
+
     def test_rejects_zero_resultant_force(self):
         with self.assertRaises(ValueError):
             valid_request(force_z_n=0)
