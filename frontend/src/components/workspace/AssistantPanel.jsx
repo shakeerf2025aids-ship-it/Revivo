@@ -684,6 +684,7 @@ function CadStatus({ reconstruction }) {
 
 export default function AssistantPanel({
   onNotice,
+  onCadSourceGenerated,
   onReconstructionChange,
   reconstruction,
 }) {
@@ -791,6 +792,7 @@ export default function AssistantPanel({
         <ReconstructionSection
           analysisResult={analysisResult}
           onNotice={onNotice}
+          onCadSourceGenerated={onCadSourceGenerated}
           onReconstructionChange={onReconstructionChange}
           reconstruction={reconstruction}
           singleImageFile={selectedFile}
