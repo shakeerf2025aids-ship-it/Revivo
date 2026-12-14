@@ -106,7 +106,7 @@ $Nodes
 $EndNodes
 $Elements
 1
-1 4 2 99 1 2 3 4
+1 4 8 99 1 2 3 4
 $EndElements
 """
         with self.assertRaisesRegex(ValueError, "tag count"):
