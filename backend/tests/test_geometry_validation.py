@@ -302,7 +302,7 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         )
         count, details = detect_self_intersections(mesh)
         self.assertEqual(count, 0)
-        self.assertIn("0 overlapping AABB pair", details)
+        self.assertIn("No overlapping AABB pairs", details)
 
     def test_self_intersection_limit_reports_skipped_check(self) -> None:
         vertices = []
@@ -389,7 +389,7 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         count, details = detect_self_intersections(mesh)
         self.assertEqual(count, 0)
         self.assertNotIn("LIMITED_CHECK", details)
-        self.assertIn("no overlapping AABB pairs", details)
+        self.assertIn("No overlapping AABB pairs", details)
 
 
     def test_shared_vertex_candidate_is_screened_and_reported_as_limited(self) -> None:
