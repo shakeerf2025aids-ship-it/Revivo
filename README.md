@@ -1,12 +1,12 @@
-# RIVIVO
+# REVIVO
 
-RIVIVO is an AI-assisted reverse-engineering and product-redesign platform. Its initial engineering MVP focuses on an L-shaped mild-steel automotive mounting bracket.
+REVIVO is an AI-assisted reverse-engineering and product-redesign platform. Its initial engineering MVP focuses on an L-shaped mild-steel automotive mounting bracket.
 
 ## Project layout
 
 - `backend/` — FastAPI application, engineering services, and LangGraph workflow.
 - `frontend/` — React and Vite application.
-- `docs/` — Architecture, milestone roadmap, and engineering rules.
+- `docs/` — Architecture, milestone roadmap, engineering rules, and environment setup guides.
 
 ## Prerequisites
 
@@ -21,12 +21,12 @@ From the project root:
 ```powershell
 cd backend
 py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
+.\\.venv\\Scripts\\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-The backend loads local settings from `backend/.env` using Pydantic Settings. Local `.env` files are git-ignored; keep any API keys out of source control and use `.env.example` as a template.
+The backend loads local settings from `backend/.env` using Pydantic Settings. Local `.env` files are git-ignored; keep API keys out of source control and use the root `.env.example` as a template.
 
 ## Frontend setup
 
@@ -46,7 +46,7 @@ Start the backend in one PowerShell terminal:
 
 ```powershell
 cd backend
-.\.venv\Scripts\Activate.ps1
+.\\.venv\\Scripts\\Activate.ps1
 python -m uvicorn app.main:app --reload
 ```
 
@@ -63,17 +63,24 @@ Local URLs:
 - Backend root: <http://127.0.0.1:8000/>
 - Health check: <http://127.0.0.1:8000/health>
 - API documentation: <http://127.0.0.1:8000/docs>
+- Reconstruction capabilities: <http://127.0.0.1:8000/api/reconstructions/capabilities>
 
-The workspace header health indicator checks the actual `/health` response. Vite is pinned to port 5175 to avoid conflicting with services already using 5173 or 5174. Both `localhost` and `127.0.0.1` origins on ports 5173, 5174, and 5175 are allowed by the local backend CORS configuration.
+## COLMAP on Windows (optional for multi-view mode)
+
+COLMAP is an optional external executable. REVIVO does not install it automatically. Follow [the Windows COLMAP setup guide](docs/windows-colmap-setup.md).
+
+The backend setting is `COLMAP_EXECUTABLE`. It can be a command available on PATH or an explicit path to an approved `COLMAP.exe`, `.bat`, or `.cmd` launcher. The capability endpoint runs COLMAP's help command to verify that it can execute. A file merely existing on disk is not reported as an available executable.
+
+Windows Application Control must remain enabled. If Windows blocks the official binary, stop and ask the device administrator to review and approve the exact official package using the organization's normal policy process. Do not disable or bypass application controls.
 
 ## Troubleshooting
 
-- **Python version mismatch:** Use `py -3.11` to create the virtual environment and activate `backend\.venv` before installing or running backend commands.
+- **Python version mismatch:** Use `py -3.11` to create the virtual environment and activate `backend\\.venv` before installing or running backend commands.
 - **Backend dependency errors:** From `backend`, run `python -m pip install -r requirements.txt`.
 - **Frontend dependency errors:** From `frontend`, run `npm install`.
 - **Backend disconnected in the UI:** Confirm the backend is running and `frontend/.env` points to its origin. Restart Vite after changing `.env`.
 - **CORS errors:** Open this frontend on `http://127.0.0.1:5175` or `http://localhost:5175`; add another local origin to `FRONTEND_ORIGINS` in `backend/.env` if needed.
-- **Port already in use:** Stop the process using port 8000 or 5173, or configure the server to use another port and update the frontend URL/CORS origin accordingly.
+- **Port already in use:** Stop the process using port 8000 or configure the server to use another port and update the frontend URL/CORS origin accordingly.
 
 Follow [docs/development-roadmap.md](docs/development-roadmap.md) in order. Do not begin a later milestone until the preceding phase has been verified.
 
