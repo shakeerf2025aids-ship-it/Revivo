@@ -303,3 +303,21 @@ export async function downloadRenderedCadStl(reconstructionId) {
     throw extractApiError(error, 'Failed to download rendered CAD STL.')
   }
 }
+
+export async function getFEACapabilities() {
+  try {
+    const response = await api.get('/api/fea/capabilities')
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Unable to read FEA solver capabilities.')
+  }
+}
+
+export async function runFEAPreflight(payload) {
+  try {
+    const response = await api.post('/api/fea/preflight', payload, { timeout: 15000 })
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'FEA input preflight failed.')
+  }
+}
