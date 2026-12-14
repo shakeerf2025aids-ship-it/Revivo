@@ -210,7 +210,7 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
             f"{shared_vertex_candidates} candidate pair(s) shared one or more vertices and were not tested"
         )
     if candidate_count > shared_vertex_candidates:
-        limitations.append("Coplanar overlaps are not tested; other edge/triangle predicate limitations remain")
+        limitations.append("Non-coplanar edge/triangle predicate limitations remain")
     return (
         0,
         "LIMITED_CHECK: No tested edge/triangle intersections were detected, but "
