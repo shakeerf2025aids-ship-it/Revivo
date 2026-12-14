@@ -34,6 +34,30 @@ export default function GeometryValidationSection({
   const [validationError, setValidationError] = useState('')
 
   const report = reconstruction?.validation_report || null
+  const cadReadinessReasons = report
+    ? [
+        ...(report.is_synthetic_test_fixture ? ['Synthetic fixture, not measured product geometry'] : []),
+        ...(report.calibration_status !== 'calibrated' ? ['Physical scale is not calibrated'] : []),
+        ...((report.checks || [])
+          .filter((check) =>
+            [
+              'vertices_validity',
+              'faces_validity',
+              'degenerate_triangles',
+              'duplicate_geometry',
+              'normals_and_winding',
+              'connected_components',
+              'watertight_and_volume',
+              'self_intersections',
+              'bounding_box_and_units',
+            ].includes(check.check_id) && check.status !== 'passed',
+          )
+          .map((check) => `${check.name}: ${check.status.replaceAll('_', ' ')}`)),
+        ...((report.dimensional_comparisons || [])
+          .filter((comparison) => comparison.status === 'deviation_exceeds_tolerance')
+          .map((comparison) => `${comparison.name}: measured deviation exceeds tolerance`)),
+      ]
+    : []
   const canValidate =
     Boolean(reconstruction?.reconstruction_id) &&
     reconstruction?.status === 'completed' &&
@@ -316,7 +340,11 @@ export default function GeometryValidationSection({
             </div>
             <div>
               <dt>Ready for CAD Stage</dt>
-              <dd>{report.ready_for_cad_stage ? 'Yes (topology + scale passed)' : 'No (see checks/warnings)'}</dd>
+              <dd>
+                {report.ready_for_cad_stage
+                  ? 'Yes, required geometry checks passed'
+                  : 'No, one or more required conditions are not satisfied'}
+              </dd>
             </div>
             {report.geometry_stats && (
               <div>
@@ -329,6 +357,26 @@ export default function GeometryValidationSection({
               </div>
             )}
           </dl>
+
+          {!report.ready_for_cad_stage && (
+            <div className="ws-subblock" role="status">
+              <div className="ws-subblock-head">
+                <strong>CAD Readiness Blockers</strong>
+                <AlertTriangle aria-hidden="true" size={14} />
+              </div>
+              {cadReadinessReasons.length > 0 ? (
+                <ul className="ws-limitations-list">
+                  {cadReadinessReasons.map((reason, idx) => (
+                    <li key={`cad-blocker-${idx}`}>{reason}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="ws-muted-note">
+                  Review the individual checks and warnings. A skipped or inconclusive check does not qualify as passed.
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="ws-subblock">
             <div className="ws-subblock-head">

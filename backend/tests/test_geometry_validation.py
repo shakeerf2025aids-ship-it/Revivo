@@ -79,6 +79,18 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         self.assertEqual(checks_clean["self_intersections"].status, "warning")
         self.assertIn("inconclusive", checks_clean["self_intersections"].details)
         self.assertEqual(report_clean.overall_status, "passed_with_warnings")  # uncalibrated scale warning
+
+        # Even if the model scale is calibrated, an inconclusive intersection
+        # check must prevent CAD readiness.
+        calibrated_job = job.model_copy(
+            update={"scale_calibration_status": "calibrated", "model_units": "millimeters"}
+        )
+        report_calibrated_limited = validate_reconstruction_geometry(
+            job=calibrated_job,
+            model_dir=model_dir,
+            artifact_kind="surface_mesh",
+        )
+        self.assertFalse(report_calibrated_limited.ready_for_cad_stage)
         self.assertFalse(report_clean.ready_for_cad_stage)  # not calibrated yet
 
         # 2. Disconnected components (2 boxes separated cleanly)
@@ -290,7 +302,7 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         )
         count, details = detect_self_intersections(mesh)
         self.assertEqual(count, 0)
-        self.assertIn("0 overlapping AABB pair", details)
+        self.assertIn("No overlapping AABB pairs", details)
 
     def test_self_intersection_limit_reports_skipped_check(self) -> None:
         vertices = []
@@ -323,10 +335,44 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
             process=False,
         )
         count, details = detect_self_intersections(mesh)
+        self.assertEqual(count, 1)
+        self.assertIn("Detected 1 non-adjacent self-intersecting triangle pair", details)
+        self.assertNotIn("LIMITED_CHECK", details)
+
+    def test_coincident_coplanar_triangles_are_detected(self) -> None:
+        # Separate vertex indices represent the same triangle in the same plane.
+        # Every vertex is on the other triangle's boundary, so centroid checks
+        # are needed in addition to strict vertex and edge-crossing checks.
+        mesh = trimesh.Trimesh(
+            vertices=np.asarray(
+                [
+                    [0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0],
+                    [0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0],
+                ],
+                dtype=np.float64,
+            ),
+            faces=np.asarray([[0, 1, 2], [3, 4, 5]], dtype=np.int64),
+            process=False,
+        )
+        count, details = detect_self_intersections(mesh)
+        self.assertEqual(count, 1)
+        self.assertIn("Detected 1 non-adjacent self-intersecting triangle pair", details)
+
+    def test_coplanar_non_overlapping_triangles_are_not_intersections(self) -> None:
+        mesh = trimesh.Trimesh(
+            vertices=np.asarray(
+                [
+                    [0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0],
+                    [1.5, 1.5, 0.0], [2.0, 1.5, 0.0], [1.5, 2.0, 0.0],
+                ],
+                dtype=np.float64,
+            ),
+            faces=np.asarray([[0, 1, 2], [3, 4, 5]], dtype=np.int64),
+            process=False,
+        )
+        count, details = detect_self_intersections(mesh)
         self.assertEqual(count, 0)
-        self.assertIn("LIMITED_CHECK", details)
-        self.assertIn("Coplanar overlaps are not tested", details)
-        self.assertIn("inconclusive", details)
+        self.assertNotIn("LIMITED_CHECK", details)
 
     def test_separated_triangle_bounds_are_a_clean_negative(self) -> None:
         mesh = trimesh.Trimesh(
@@ -343,27 +389,50 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         count, details = detect_self_intersections(mesh)
         self.assertEqual(count, 0)
         self.assertNotIn("LIMITED_CHECK", details)
-        self.assertIn("no overlapping AABB pairs", details)
+        self.assertIn("No overlapping AABB pairs", details)
 
 
-    def test_shared_vertex_candidate_is_reported_as_inconclusive(self) -> None:
+    def test_shared_vertex_candidate_is_screened_and_reported_as_limited(self) -> None:
+        # Two non-coplanar triangles share one indexed vertex but occupy
+        # opposite sides of their common point. They should not be skipped.
         mesh = trimesh.Trimesh(
             vertices=np.asarray(
                 [
-                    [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0],
-                    [0.0, 0.0, 0.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0],
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [0.0, -1.0, 0.0],
                 ],
                 dtype=np.float64,
             ),
-            faces=np.asarray([[0, 1, 2], [3, 4, 5]], dtype=np.int64),
+            faces=np.asarray([[0, 1, 2], [0, 3, 4]], dtype=np.int64),
             process=False,
         )
         count, details = detect_self_intersections(mesh)
         self.assertEqual(count, 0)
         self.assertIn("LIMITED_CHECK", details)
-        self.assertIn("shared one or more vertices", details)
+        self.assertIn("shared indexed vertices and were screened", details)
         self.assertIn("inconclusive", details)
 
+
+    def test_overlapping_coplanar_triangles_sharing_vertex_are_detected(self) -> None:
+        mesh = trimesh.Trimesh(
+            vertices=np.asarray(
+                [
+                    [0.0, 0.0, 0.0],
+                    [2.0, 0.0, 0.0],
+                    [0.0, 2.0, 0.0],
+                    [2.0, 2.0, 0.0],
+                ],
+                dtype=np.float64,
+            ),
+            faces=np.asarray([[0, 1, 2], [0, 1, 3]], dtype=np.int64),
+            process=False,
+        )
+        count, details = detect_self_intersections(mesh)
+        self.assertEqual(count, 1)
+        self.assertIn("Detected 1 non-adjacent self-intersecting triangle pair", details)
 
     def test_segment_triangle_predicate_is_stable_across_coordinate_scales(self) -> None:
         # Segment pierces the interior of a triangle at every tested scale.
