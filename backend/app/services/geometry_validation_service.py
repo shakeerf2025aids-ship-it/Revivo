@@ -75,19 +75,31 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
     tri_min = np.min(tris, axis=1)
     tri_max = np.max(tris, axis=1)
 
-    # Vectorized AABB overlap detection across upper triangle indices (i < j)
-    overlap_x = (tri_min[:, None, 0] <= tri_max[None, :, 0]) & (tri_max[:, None, 0] >= tri_min[None, :, 0])
-    overlap_y = (tri_min[:, None, 1] <= tri_max[None, :, 1]) & (tri_max[:, None, 1] >= tri_min[None, :, 1])
-    overlap_z = (tri_min[:, None, 2] <= tri_max[None, :, 2]) & (tri_max[:, None, 2] >= tri_min[None, :, 2])
-    cand_i, cand_j = np.where(np.triu(overlap_x & overlap_y & overlap_z, k=1))
-
-    if len(cand_i) == 0:
-        return 0, "No non-adjacent face AABB overlaps found."
-
+    # Sweep along the axis with the widest overall extent. This avoids allocating
+    # multiple face_count x face_count boolean matrices.
+    axis_extent = np.ptp(np.concatenate([tri_min, tri_max], axis=0), axis=0)
+    sweep_axis = int(np.argmax(axis_extent))
+    order = np.argsort(tri_min[:, sweep_axis], kind="mergesort")
+    sorted_min = tri_min[order, sweep_axis]
     intersection_count = 0
-    for idx in range(len(cand_i)):
-        i = int(cand_i[idx])
-        j = int(cand_j[idx])
+    candidate_count = 0
+
+    for order_pos, i_raw in enumerate(order):
+        i = int(i_raw)
+        max_on_axis = tri_max[i, sweep_axis]
+        stop_pos = int(np.searchsorted(sorted_min, max_on_axis, side="right"))
+        candidates = order[order_pos + 1 : stop_pos]
+        if len(candidates) == 0:
+            continue
+        other_axes = [axis for axis in range(3) if axis != sweep_axis]
+        overlaps = np.all(
+            (tri_min[candidates][:, other_axes] <= tri_max[i, other_axes])
+            & (tri_max[candidates][:, other_axes] >= tri_min[i, other_axes]),
+            axis=1,
+        )
+        for j_raw in candidates[overlaps]:
+            j = int(j_raw)
+            candidate_count += 1
         fi = faces[i]
         fj = faces[j]
         # Skip faces sharing any vertex (adjacent edge/corner neighbors)
@@ -115,10 +127,17 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
                     "Stopped after detecting >= 50 non-adjacent self-intersecting triangle pairs.",
                 )
 
+    if intersection_count == 0 and candidate_count > 0:
+        return (
+            0,
+            "LIMITED_CHECK: No edge-triangle intersections detected among "
+            f"{candidate_count} overlapping AABB pair(s). Coplanar overlaps are not tested, "
+            "and triangle pairs sharing a vertex are excluded; treat this result as inconclusive.",
+        )
     return intersection_count, (
-        "Zero non-adjacent self-intersecting triangle pairs detected."
+        f"No non-adjacent self-intersections detected; no overlapping AABB pairs among {face_count} faces."
         if intersection_count == 0
-        else f"Detected {intersection_count} non-adjacent self-intersecting triangle pair(s)."
+        else f"Detected {intersection_count} non-adjacent self-intersecting triangle pair(s) among {candidate_count} AABB candidate pair(s)."
     )
 
 
@@ -529,7 +548,7 @@ def validate_reconstruction_geometry(
                         metric_value=None,
                     )
                 )
-            elif self_intersections > 0:
+            elif self_intersections > 0 or si_msg.startswith("LIMITED_CHECK:"):
                 warnings.append(si_msg)
                 checks.append(
                     ValidationCheckResult(

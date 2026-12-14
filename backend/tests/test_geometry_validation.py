@@ -18,7 +18,7 @@ from app.schemas.reconstruction import (
     EngineeringValidationReport,
     ReconstructionResponse,
 )
-from app.services.geometry_validation_service import validate_reconstruction_geometry
+from app.services.geometry_validation_service import detect_self_intersections, validate_reconstruction_geometry
 from app.services.report_service import generate_validation_pdf_bytes
 
 
@@ -76,6 +76,8 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         self.assertEqual(checks_clean["connected_components"].metric_value, 1)
         self.assertEqual(checks_clean["watertight_and_volume"].status, "passed")
         self.assertEqual(checks_clean["self_intersections"].metric_value, 0)
+        self.assertEqual(checks_clean["self_intersections"].status, "warning")
+        self.assertIn("inconclusive", checks_clean["self_intersections"].details)
         self.assertEqual(report_clean.overall_status, "passed_with_warnings")  # uncalibrated scale warning
         self.assertFalse(report_clean.ready_for_cad_stage)  # not calibrated yet
 
@@ -269,6 +271,43 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         # Direct PDF helper test
         pdf_bytes = generate_validation_pdf_bytes(parsed)
         self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
+
+
+    def test_self_intersection_sweep_handles_many_spatially_separated_faces(self) -> None:
+        # 1,200 triangles have disjoint AABBs along X. The sweep should inspect
+        # zero candidate pairs without allocating a quadratic overlap matrix.
+        vertices = []
+        faces = []
+        for index in range(1200):
+            x = float(index * 3)
+            base = len(vertices)
+            vertices.extend([[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0], [x, 1.0, 0.0]])
+            faces.append([base, base + 1, base + 2])
+        mesh = trimesh.Trimesh(
+            vertices=np.asarray(vertices, dtype=np.float64),
+            faces=np.asarray(faces, dtype=np.int64),
+            process=False,
+        )
+        count, details = detect_self_intersections(mesh)
+        self.assertEqual(count, 0)
+        self.assertIn("0 overlapping AABB pair", details)
+
+    def test_self_intersection_limit_reports_skipped_check(self) -> None:
+        vertices = []
+        faces = []
+        for index in range(4001):
+            x = float(index * 3)
+            base = len(vertices)
+            vertices.extend([[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0], [x, 1.0, 0.0]])
+            faces.append([base, base + 1, base + 2])
+        mesh = trimesh.Trimesh(
+            vertices=np.asarray(vertices, dtype=np.float64),
+            faces=np.asarray(faces, dtype=np.int64),
+            process=False,
+        )
+        count, details = detect_self_intersections(mesh)
+        self.assertIsNone(count)
+        self.assertIn("exceeds 4000-face CPU limit", details)
 
 
 if __name__ == "__main__":
