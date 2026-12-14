@@ -114,8 +114,8 @@ class FEATetrahedralMeshResponse(BaseModel):
     node_count: int = 0
     tetrahedron_count: int = 0
     inverted_or_degenerate_count: int = 0
-    minimum_scaled_jacobian: float | None = None
-    mean_scaled_jacobian: float | None = None
+    minimum_signed_volume_edge_ratio: float | None = None
+    mean_signed_volume_edge_ratio: float | None = None
     model_units: str
     source_scale_calibrated: bool
     blockers: list[str]
