@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { CircleGeometry, ExtrudeGeometry, Path, Shape } from 'three'
+import { ExtrudeGeometry, Path, Shape } from 'three'
 
 function positive(value, fallback) {
   const parsed = Number(value)
@@ -44,7 +44,7 @@ export default function BracketModel({ redesigned = false, assumptions = null })
     const baseGeometry = createPerforatedPlate(b, w, baseCenters, d, t)
     const flangeGeometry = createPerforatedPlate(b, h - t, flangeCenters, d, t)
     baseGeometry.rotateX(Math.PI / 2)
-    return { b, h, w, t, baseGeometry, flangeGeometry, holesFit: fits }
+    return { b, h, w, t, baseGeometry, flangeGeometry }
   }, [assumptions])
   const color = redesigned ? '#B7CDD4' : '#9FB7C3'
 
