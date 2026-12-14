@@ -1527,6 +1527,7 @@ export default function ReconstructionSection({
               {reconstruction.status === 'completed' &&
                 reconstruction.mode === 'single_image_approx' &&
                 reconstruction.editable_assumptions?.profile_type === 'l_bracket' && (
+                  <>
                   <button
                     className="ws-subtle-button"
                     disabled={isSubmitting}
@@ -1544,6 +1545,7 @@ export default function ReconstructionSection({
                   >
                     Open in Code Editor
                   </button>
+                  </>
                 )}
               {reconstruction.available_formats?.map((fmt) => (
                 <a
