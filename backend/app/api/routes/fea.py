@@ -12,6 +12,7 @@ from app.schemas.fea import (
     FEATetrahedralMeshResponse,
     FEARegionSelectionRequest,
     FEARegionSelectionResponse,
+    FEAMeshPreviewResponse,
 )
 from app.services.fea_service import build_fea_preflight, get_fea_capabilities
 from app.services.fea_solver_service import run_fea_solver
@@ -21,6 +22,7 @@ from app.services.fea_volume_mesh_service import probe_gmsh
 from app.services.fea_tetrahedral_service import (
     build_fea_engineering_readiness,
     generate_tetrahedral_mesh,
+    load_tetrahedral_mesh_preview,
 )
 from app.services.reconstruction_manager import ReconstructionJobError
 
@@ -122,5 +124,18 @@ def write_fea_region_selection(
     """Persist explicit mesh node sets after verifying exact mesh and source geometry identity."""
     try:
         return save_region_selection(reconstruction_id, request, settings)
+    except ReconstructionJobError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+
+
+
+@router.get("/mesh-preview/{reconstruction_id}", response_model=FEAMeshPreviewResponse)
+def read_fea_mesh_preview(
+    reconstruction_id: str,
+    settings: Settings = Depends(get_settings),
+) -> FEAMeshPreviewResponse:
+    """Return bounded node coordinates and tetrahedral connectivity from the verified MSH2 file."""
+    try:
+        return load_tetrahedral_mesh_preview(reconstruction_id, settings)
     except ReconstructionJobError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc

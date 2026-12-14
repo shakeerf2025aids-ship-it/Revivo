@@ -15,6 +15,7 @@ from app.services.fea_tetrahedral_service import (
     _signed_volume_edge_ratios,
     build_fea_engineering_readiness,
     generate_tetrahedral_mesh,
+    load_tetrahedral_mesh_preview,
     validate_tetrahedral_mesh,
 )
 from unittest.mock import patch, Mock
@@ -378,6 +379,79 @@ $EndElements
         self.assertEqual(result.connected_volume_regions, 2)
         self.assertFalse((mesh_dir / "fea_volume_mesh.msh").exists())
         self.assertTrue(any("disconnected" in b for b in result.blockers))
+
+
+class TetrahedralMeshPreviewTests(unittest.TestCase):
+    def test_preview_preserves_original_node_ids_and_connectivity(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        msh = """$MeshFormat
+2.2 0 8
+$EndMeshFormat
+$Nodes
+4
+10 0 0 0
+30 1 0 0
+50 0 1 0
+90 0 0 1
+$EndNodes
+$Elements
+1
+7 4 0 10 30 50 90
+$EndElements
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            mesh_dir = Path(folder)
+            mesh_path = mesh_dir / "fea_volume_mesh.msh"
+            mesh_path.write_text(msh, encoding="utf-8")
+            import hashlib
+            digest = hashlib.sha256(mesh_path.read_bytes()).hexdigest()
+            report = SimpleNamespace(
+                status="VALIDATED",
+                validation_passed=True,
+                msh_sha256=digest,
+                source_stl_sha256="a" * 64,
+                node_count=4,
+                tetrahedron_count=1,
+                model_units="mm",
+            )
+            with patch("app.services.fea_tetrahedral_service.load_persisted_volume_mesh_report", return_value=report), patch(
+                "app.services.fea_tetrahedral_service.reconstruction_manager._job_dir",
+                return_value=mesh_dir,
+            ):
+                result = load_tetrahedral_mesh_preview("c" * 32, Settings())
+        self.assertEqual(result.node_ids, [10, 30, 50, 90])
+        self.assertEqual(result.tetrahedra, [[10, 30, 50, 90]])
+        self.assertEqual(result.model_units, "mm")
+        self.assertFalse(result.solver_run)
+
+    def test_preview_rejects_unvalidated_mesh(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from app.services.reconstruction_manager import ReconstructionJobError
+
+        report = SimpleNamespace(status="NOT_READY", validation_passed=False)
+        with patch("app.services.fea_tetrahedral_service.load_persisted_volume_mesh_report", return_value=report):
+            with self.assertRaises(ReconstructionJobError) as context:
+                load_tetrahedral_mesh_preview("d" * 32, Settings())
+        self.assertEqual(context.exception.status_code, 409)
+
+    def test_preview_enforces_response_size_limits(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from app.services.reconstruction_manager import ReconstructionJobError
+
+        report = SimpleNamespace(
+            status="VALIDATED",
+            validation_passed=True,
+            node_count=50001,
+            tetrahedron_count=1,
+        )
+        with patch("app.services.fea_tetrahedral_service.load_persisted_volume_mesh_report", return_value=report):
+            with self.assertRaises(ReconstructionJobError) as context:
+                load_tetrahedral_mesh_preview("e" * 32, Settings())
+        self.assertEqual(context.exception.status_code, 413)
 
 
 class TetrahedralMeshValidationAndReadinessTests(unittest.TestCase):

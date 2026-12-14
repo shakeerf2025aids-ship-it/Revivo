@@ -819,3 +819,63 @@ def build_fea_engineering_readiness(
         blockers=dedup_blockers,
         warnings=dedup_warnings,
     )
+
+
+
+def load_tetrahedral_mesh_preview(
+    reconstruction_id: str,
+    settings: Settings,
+    *,
+    max_nodes: int = 50000,
+    max_tetrahedra: int = 100000,
+):
+    """Return a bounded preview from the hash-verified persisted MSH2 mesh."""
+    from app.schemas.fea import FEAMeshPreviewResponse
+
+    report = load_persisted_volume_mesh_report(reconstruction_id, settings)
+    if report is None or report.status != "VALIDATED" or not report.validation_passed:
+        raise ReconstructionJobError(
+            "A hash-verified VALIDATED tetrahedral mesh is required for preview.",
+            status_code=409,
+            code="fea_mesh_preview_not_ready",
+        )
+    if report.node_count > max_nodes or report.tetrahedron_count > max_tetrahedra:
+        raise ReconstructionJobError(
+            f"Mesh preview limit exceeded ({report.node_count} nodes, {report.tetrahedron_count} tetrahedra).",
+            status_code=413,
+            code="fea_mesh_preview_too_large",
+        )
+
+    mesh_dir = reconstruction_manager._job_dir(settings.models_storage_dir, reconstruction_id).resolve()
+    mesh_path = (mesh_dir / _MESH_FILENAME).resolve()
+    if mesh_path.parent != mesh_dir or _sha256_file(mesh_path) != report.msh_sha256:
+        raise ReconstructionJobError(
+            "Mesh identity changed while preparing preview. Refresh mesh readiness.",
+            status_code=409,
+            code="fea_mesh_preview_stale",
+        )
+    try:
+        points, cells, original_node_ids = _read_msh2_tetrahedra(mesh_path, include_node_ids=True)
+    except (OSError, ValueError) as exc:
+        raise ReconstructionJobError(
+            f"Validated mesh could not be read for preview: {str(exc)[:160]}",
+            status_code=409,
+            code="fea_mesh_preview_invalid",
+        ) from exc
+
+    if len(points) != report.node_count or len(cells) != report.tetrahedron_count:
+        raise ReconstructionJobError(
+            "Mesh preview counts do not match the validated report.",
+            status_code=409,
+            code="fea_mesh_preview_count_mismatch",
+        )
+    tetrahedra = [[original_node_ids[int(index)] for index in cell] for cell in cells]
+    return FEAMeshPreviewResponse(
+        reconstruction_id=reconstruction_id,
+        msh_sha256=report.msh_sha256,
+        source_stl_sha256=report.source_stl_sha256 or "",
+        model_units=report.model_units,
+        node_ids=original_node_ids,
+        coordinates=points.tolist(),
+        tetrahedra=tetrahedra,
+    )
