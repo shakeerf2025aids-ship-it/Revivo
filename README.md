@@ -34,7 +34,9 @@ Optional Phase 4 / 5.3 environment variables in `backend/.env`:
 - `GEMINI_MODEL=gemini-3.5-flash-lite` — Configurable Gemini model name.
 - `COLMAP_EXECUTABLE=colmap` — Path to an approved COLMAP executable or Windows `.bat`/`.cmd` launcher (e.g. `C:\Tools\COLMAP\COLMAP.bat`).
 - `COLMAP_TIMEOUT_SECONDS=300` — Per-stage timeout applied to COLMAP execution.
+- `COLMAP_USE_GPU=false` — Default CPU-only SIFT flags (`use_gpu 0`); note standard upstream COLMAP `patch_match_stereo` still requires CUDA unless compiled with CPU support.
 - `PRESERVE_MULTIVIEW_INTERMEDIATES=true` — Retain `colmap_work` debugging artifacts until cleaned via `DELETE /api/reconstructions/{id}/intermediates`.
+- `DENSE_OUTLIER_STD_RATIO=2.5` and `DENSE_VOXEL_DOWNSAMPLE_SIZE=0.0` — Configurable point-cloud outlier filtering and optional voxel downsampling defaults.
 
 ## Frontend setup
 
@@ -88,7 +90,7 @@ npm test
 npm run build
 ```
 
-Note on multi-view photogrammetry: COLMAP execution (`Mode B`) validates actual CLI execution (`COLMAP.bat` / `.cmd` / `.exe`), enforces timeouts, parses `images.txt`/`images.bin` for registered view counts, fails on zero registered images, and outputs uncalibrated sparse PLY point clouds (`arbitrary_model_units`). Real physical-photo photogrammetry requires an approved COLMAP binary installed on the host.
+Note on multi-view photogrammetry: COLMAP execution (`Mode B`) validates actual CLI execution (`COLMAP.bat` / `.cmd` / `.exe`), enforces timeouts, parses `images.txt`/`images.bin` for registered view counts, fails on zero registered images, supports dense MVS stages (`image_undistorter`, `patch_match_stereo`, `stereo_fusion`), preserves unmodified raw point clouds alongside filtered clouds, and supports pure-CPU SciPy 3D Delaunay alpha-shape surface meshing or COLMAP `poisson_mesher` with topology validation (`normals`, `connected_components`, `is_watertight`). Real physical-photo photogrammetry requires an approved COLMAP binary installed on the host.
 
 The workspace header health indicator checks the actual `/health` response. Vite is pinned to port 5175 to avoid conflicting with services already using 5173 or 5174. Both `localhost` and `127.0.0.1` origins on ports 5173, 5174, and 5175 are allowed by the local backend CORS configuration.
 
