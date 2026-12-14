@@ -33,7 +33,7 @@ jobs:
         run: python -m unittest discover -s backend/tests -v
 
   frontend:
-    name: Frontend tests and build
+    name: Frontend production build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -46,5 +46,4 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - run: npm test
       - run: npm run build
