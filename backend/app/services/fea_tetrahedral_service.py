@@ -78,16 +78,15 @@ def generate_tetrahedral_mesh(
     settings: Settings,
 ) -> FEATetrahedralMeshResponse:
     capability = probe_gmsh()
-    base = dict(
-        reconstruction_id=reconstruction_id,
-        model_units="arbitrary_model_units",
-        source_scale_calibrated=False,
-    )
+    base = dict(reconstruction_id=reconstruction_id)
     if not capability.available:
         return FEATetrahedralMeshResponse(
             status="NOT_AVAILABLE",
             **base,
+            model_units="arbitrary_model_units",
+            source_scale_calibrated=False,
             blockers=[capability.error or "Gmsh is not operational on this host."],
+            warnings=[],
         )
 
     job = reconstruction_manager.get_job(reconstruction_id, settings)
@@ -142,12 +141,14 @@ def generate_tetrahedral_mesh(
             status="NOT_READY", **base, mesher_version=capability.version,
             model_units=job.cad_report.units, source_scale_calibrated=True,
             blockers=["Gmsh tetrahedral meshing timed out after 180 seconds."],
+            warnings=[],
         )
     except OSError as exc:
         return FEATetrahedralMeshResponse(
             status="NOT_AVAILABLE", **base, mesher_version=capability.version,
             model_units=job.cad_report.units, source_scale_calibrated=True,
             blockers=[f"Gmsh could not be started: {str(exc)[:200]}"],
+            warnings=[],
         )
     if result.returncode != 0 or not output_path.is_file():
         detail = (result.stderr or result.stdout or "No diagnostic output").strip().splitlines()
@@ -155,6 +156,7 @@ def generate_tetrahedral_mesh(
             status="NOT_READY", **base, mesher_version=capability.version,
             model_units=job.cad_report.units, source_scale_calibrated=True,
             blockers=["Gmsh failed to create a tetrahedral volume mesh: " + detail[-1][:240]],
+            warnings=[],
         )
     try:
         points, cells = _read_msh2_tetrahedra(output_path)
@@ -164,6 +166,7 @@ def generate_tetrahedral_mesh(
             status="NOT_READY", **base, mesher_version=capability.version,
             model_units=job.cad_report.units, source_scale_calibrated=True,
             blockers=[f"Generated MSH2 file failed validation: {str(exc)[:240]}"],
+            warnings=[],
         )
     invalid = int(np.count_nonzero(quality <= 1e-12))
     warnings = []
