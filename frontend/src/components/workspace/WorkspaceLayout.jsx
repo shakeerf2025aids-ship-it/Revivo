@@ -14,6 +14,7 @@ export default function WorkspaceLayout({
   onGridToggle,
   onNewFile,
   onNotice,
+  onCadSourceGenerated,
   onReconstructionChange,
   onSelectFile,
   reconstruction,
@@ -45,6 +46,7 @@ export default function WorkspaceLayout({
       {showAssistant && (
         <AssistantPanel
           onNotice={onNotice}
+          onCadSourceGenerated={onCadSourceGenerated}
           onReconstructionChange={onReconstructionChange}
           reconstruction={reconstruction}
         />
