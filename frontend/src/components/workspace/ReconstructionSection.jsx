@@ -324,8 +324,11 @@ export default function ReconstructionSection({
     if (base <= 2 * offset + diameter) {
       return 'Base length must exceed two edge offsets plus the hole diameter.'
     }
-    if (width <= diameter || height <= diameter) {
-      return 'Hole diameter must be smaller than both bracket width and flange height.'
+    if (width <= diameter) {
+      return 'Hole diameter must be smaller than bracket width.'
+    }
+    if (diameter >= 0.76 * (height - thickness)) {
+      return 'Hole diameter leaves insufficient edge clearance on the upright flange.'
     }
     if (height <= thickness) return 'Flange height must exceed bracket thickness.'
     return ''
