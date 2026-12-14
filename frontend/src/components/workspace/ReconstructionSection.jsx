@@ -36,6 +36,7 @@ import {
 export default function ReconstructionSection({
   analysisResult = null,
   onNotice,
+  onCadSourceGenerated,
   onReconstructionChange,
   reconstruction,
   singleImageFile,
@@ -131,6 +132,25 @@ export default function ReconstructionSection({
       const msg = error?.message || 'Unable to load synthetic PLY fixture.'
       setRequestError(msg)
       onNotice?.(msg)
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  async function handleOpenCadSource() {
+    if (!reconstruction?.reconstruction_id || reconstruction.status !== 'completed') return
+    setRequestError('')
+    setIsSubmitting(true)
+    try {
+      const blob = await downloadParameterizedCadSource(reconstruction.reconstruction_id)
+      const source = await blob.text()
+      const fileName = `revivo_bracket_${reconstruction.reconstruction_id.slice(0, 8)}.scad`
+      onCadSourceGenerated?.(fileName, source)
+      onNotice?.('Opened editable OpenSCAD concept source in the code editor. Dimensions remain assumptions, not verified measurements.')
+    } catch (error) {
+      const message = error?.message || 'Unable to open OpenSCAD source.'
+      setRequestError(message)
+      onNotice?.(message)
     } finally {
       setIsSubmitting(false)
     }
@@ -1515,6 +1535,14 @@ export default function ReconstructionSection({
                   >
                     <Download aria-hidden="true" size={13} />
                     Download OpenSCAD Concept
+                  </button>
+                  <button
+                    className="ws-subtle-button"
+                    disabled={isSubmitting}
+                    onClick={handleOpenCadSource}
+                    type="button"
+                  >
+                    Open in Code Editor
                   </button>
                 )}
               {reconstruction.available_formats?.map((fmt) => (
