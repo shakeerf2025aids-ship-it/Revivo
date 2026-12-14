@@ -170,8 +170,9 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
             fi = faces[i]
             fj = faces[j]
             if np.intersect1d(fi, fj, assume_unique=False).size:
+                # Shared-vertex pairs still need geometric screening: they may
+                # overlap beyond the expected common vertex or edge.
                 shared_vertex_candidates += 1
-                continue
 
             tri_a = tris[i]
             tri_b = tris[j]
@@ -207,7 +208,8 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
     limitations = []
     if shared_vertex_candidates:
         limitations.append(
-            f"{shared_vertex_candidates} candidate pair(s) shared one or more vertices and were not tested"
+            f"{shared_vertex_candidates} candidate pair(s) shared indexed vertices and were screened; "
+            "near-degenerate shared-feature cases may remain numerically ambiguous"
         )
     if candidate_count > shared_vertex_candidates:
         limitations.append("Non-coplanar edge/triangle predicate limitations remain")
