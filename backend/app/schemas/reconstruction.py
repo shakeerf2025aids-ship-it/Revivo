@@ -37,6 +37,8 @@ class SingleViewAssumptions(BaseModel):
     flange_height_units: float = Field(default=1.0, gt=0.1, le=20.0)
     width_units: float = Field(default=0.9, gt=0.1, le=20.0)
     thickness_units: float = Field(default=0.14, gt=0.02, le=5.0)
+    mount_hole_diameter_units: float = Field(default=0.12, gt=0.02, le=2.0)
+    mount_hole_edge_offset_units: float = Field(default=0.22, gt=0.02, le=5.0)
     calibrated_base_length_mm: float | None = Field(default=None, gt=1.0, le=5000.0)
 
 
