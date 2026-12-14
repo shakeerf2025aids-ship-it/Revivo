@@ -127,8 +127,15 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
                     "Stopped after detecting >= 50 non-adjacent self-intersecting triangle pairs.",
                 )
 
+    if intersection_count == 0 and candidate_count > 0:
+        return (
+            0,
+            "LIMITED_CHECK: No edge-triangle intersections detected among "
+            f"{candidate_count} overlapping AABB pair(s). Coplanar overlaps are not tested, "
+            "and triangle pairs sharing a vertex are excluded; treat this result as inconclusive.",
+        )
     return intersection_count, (
-        f"No non-adjacent self-intersections detected among {candidate_count} overlapping AABB pair(s)."
+        f"No non-adjacent self-intersections detected; no overlapping AABB pairs among {face_count} faces."
         if intersection_count == 0
         else f"Detected {intersection_count} non-adjacent self-intersecting triangle pair(s) among {candidate_count} AABB candidate pair(s)."
     )
@@ -541,7 +548,7 @@ def validate_reconstruction_geometry(
                         metric_value=None,
                     )
                 )
-            elif self_intersections > 0:
+            elif self_intersections > 0 or si_msg.startswith("LIMITED_CHECK:"):
                 warnings.append(si_msg)
                 checks.append(
                     ValidationCheckResult(
