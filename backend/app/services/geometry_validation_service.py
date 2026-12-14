@@ -226,6 +226,11 @@ def detect_self_intersections(mesh: trimesh.Trimesh) -> tuple[int | None, str]:
             f"{non_coplanar_candidates} non-coplanar candidate pair(s) were screened with the edge/triangle predicate; "
             "numerical and boundary-contact limitations remain"
         )
+    if not limitations:
+        return (
+            0,
+            f"No self-intersections detected across {candidate_count} coplanar AABB candidate pair(s).",
+        )
     return (
         0,
         "LIMITED_CHECK: No tested edge/triangle intersections were detected, but "
