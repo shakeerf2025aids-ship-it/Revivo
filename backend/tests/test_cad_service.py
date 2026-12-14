@@ -9,6 +9,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.schemas.reconstruction import SingleViewAssumptions
 from app.services.cad_service import (
+    build_bracket_geometry_spec,
     build_parameterized_bracket_scad,
     write_parameterized_bracket_scad,
 )
@@ -32,7 +33,20 @@ class ParameterizedCadSourceTests(unittest.TestCase):
         self.assertIn("Dimensions use supplied model units", source)
         self.assertIn("l_bracket();", source)
         self.assertIn("mount_hole_diameter = 0.8;", source)
-        self.assertIn("cylinder(h = thickness + 1", source)
+        self.assertIn("translate([1.6, thickness / 2, 1.5])", source)
+        self.assertIn("translate([8.4, thickness / 2, 1.5])", source)
+        self.assertIn("translate([5, 3.67, thickness / 2])", source)
+        self.assertEqual(source.count("cylinder(h = thickness + 1"), 3)
+
+    def test_geometry_spec_and_scad_share_exact_hole_centers(self) -> None:
+        assumptions = SingleViewAssumptions(profile_type="l_bracket", base_length_units=10, flange_height_units=5, width_units=3, thickness_units=1.5, mount_hole_diameter_units=0.8, mount_hole_edge_offset_units=1.2)
+        spec = build_bracket_geometry_spec(assumptions)
+        self.assertEqual(spec["base_hole_centers"], [[1.6, 1.5], [8.4, 1.5]])
+        self.assertEqual(spec["upright_hole_center"], [5.0, 3.67])
+        source = build_parameterized_bracket_scad(assumptions)
+        self.assertIn("translate([1.6, thickness / 2, 1.5])", source)
+        self.assertIn("translate([8.4, thickness / 2, 1.5])", source)
+        self.assertIn("translate([5, 3.67, thickness / 2])", source)
 
     def test_rejects_mounting_holes_that_do_not_fit_base_length(self) -> None:
         assumptions = SingleViewAssumptions(profile_type="l_bracket", base_length_units=1.0, mount_hole_diameter_units=0.8, mount_hole_edge_offset_units=0.2)
