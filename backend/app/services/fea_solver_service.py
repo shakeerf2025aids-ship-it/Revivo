@@ -62,6 +62,13 @@ def check_solver_prerequisites(
     if request.analysis_type != "linear_static":
         blockers.append(f"Unsupported FEA analysis type '{request.analysis_type}'.")
 
+    # Never infer physical boundary conditions from global mesh coordinates.
+    # The current API has no persisted, reviewable face/node-region mapping yet.
+    blockers.append(
+        "Explicit load and support regions have not been mapped to verified mesh node/face sets; "
+        "solver execution is disabled until that mapping is implemented and reviewed."
+    )
+
     tet_report = load_persisted_volume_mesh_report(reconstruction_id, settings)
     if tet_report is None:
         blockers.append("No verified tetrahedral mesh report exists for this reconstruction.")
