@@ -310,3 +310,15 @@ test('FEA mesh picker ignores stale preview and region responses after mesh iden
   assert.match(picker, /if \(!isCurrentRequest\(\)\) return/)
   assert.match(picker, /return \(\) => \{ previewRequestRef\.current \+= 1 \}/)
 })
+
+
+test('FEA mesh picker supports selecting a nearest original node by clicking the visible surface', () => {
+  const picker = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/FEAMeshRegionPicker.jsx'),
+    'utf8',
+  )
+  assert.match(picker, /boundaryFaces, boundaryFaceCount/)
+  assert.match(picker, /geometry\.boundaryFaces\[event\.faceIndex\]/)
+  assert.match(picker, /event\.point\.x - point\[0\]/)
+  assert.match(picker, /onNodeClick\(preview\.node_ids\[nearest\.index\]\)/)
+})
