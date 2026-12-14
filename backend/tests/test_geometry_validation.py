@@ -478,6 +478,43 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         )
         self.assertIsNone(_coplanar_triangles_overlap(degenerate, regular))
 
+    def test_coplanar_overlap_predicate_is_stable_across_geometry_scales(self) -> None:
+        base_a = np.asarray(
+            [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+            dtype=np.float64,
+        )
+        base_b = np.asarray(
+            [[0.5, 0.5, 0.0], [2.5, 0.5, 0.0], [0.5, 2.5, 0.0]],
+            dtype=np.float64,
+        )
+        for scale in (1e-9, 1.0, 1e9):
+            with self.subTest(scale=scale):
+                self.assertTrue(
+                    _coplanar_triangles_overlap(base_a * scale, base_b * scale)
+                )
+
+    def test_coplanar_overlap_predicate_accepts_reversed_winding(self) -> None:
+        tri_a = np.asarray(
+            [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+            dtype=np.float64,
+        )
+        tri_b = np.asarray(
+            [[0.5, 0.5, 0.0], [0.5, 2.5, 0.0], [2.5, 0.5, 0.0]],
+            dtype=np.float64,
+        )
+        self.assertTrue(_coplanar_triangles_overlap(tri_a, tri_b))
+
+    def test_parallel_triangles_on_distinct_planes_are_not_coplanar(self) -> None:
+        tri_a = np.asarray(
+            [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+            dtype=np.float64,
+        )
+        tri_b = np.asarray(
+            [[0.5, 0.5, 1e-6], [2.5, 0.5, 1e-6], [0.5, 2.5, 1e-6]],
+            dtype=np.float64,
+        )
+        self.assertIsNone(_coplanar_triangles_overlap(tri_a, tri_b))
+
     def test_segment_triangle_predicate_is_stable_across_coordinate_scales(self) -> None:
         # Segment pierces the interior of a triangle at every tested scale.
         for scale in (1e-6, 1.0, 1e6):
