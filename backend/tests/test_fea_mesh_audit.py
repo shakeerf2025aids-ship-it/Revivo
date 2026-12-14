@@ -51,7 +51,9 @@ class FEASurfaceMeshAuditTests(unittest.TestCase):
 
     def test_open_surface_is_not_ready(self):
         mesh = trimesh.creation.box()
-        unique_mask = mesh.unique_faces()\n        unique_mask[-1] = False\n        mesh.update_faces(unique_mask)
+        unique_mask = mesh.unique_faces()
+        unique_mask[-1] = False
+        mesh.update_faces(unique_mask)
         result = self.run_audit(mesh)
         self.assertEqual(result.status, "NOT_READY")
         self.assertFalse(result.watertight)
