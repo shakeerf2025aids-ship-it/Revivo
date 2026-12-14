@@ -76,6 +76,8 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         self.assertEqual(checks_clean["connected_components"].metric_value, 1)
         self.assertEqual(checks_clean["watertight_and_volume"].status, "passed")
         self.assertEqual(checks_clean["self_intersections"].metric_value, 0)
+        self.assertEqual(checks_clean["self_intersections"].status, "warning")
+        self.assertIn("inconclusive", checks_clean["self_intersections"].details)
         self.assertEqual(report_clean.overall_status, "passed_with_warnings")  # uncalibrated scale warning
         self.assertFalse(report_clean.ready_for_cad_stage)  # not calibrated yet
 
