@@ -163,9 +163,10 @@ def generate_tetrahedral_mesh(
         "Volume(1) = {1};\n"
         "Mesh.Algorithm3D = 1;\n"
         "Mesh 3;\n"
-        'Save "' + output_path.as_posix() + '";\n'
     )
     geo_path.write_text(geo, encoding="utf-8")
+    # Prevent a previous mesh from being mistaken for fresh Gmsh output.
+    output_path.unlink(missing_ok=True)
     try:
         result = subprocess.run(
             [capability.resolved_executable, "-3", str(geo_path), "-format", "msh2", "-o", str(output_path), "-v", "2"],
