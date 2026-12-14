@@ -71,7 +71,8 @@ def get_fea_capabilities(settings: Settings) -> FEACapabilitiesResponse:
     return FEACapabilitiesResponse(
         freecad=freecad,
         calculix=calculix,
-        analysis_supported=bool(calculix.available),
+        # Executable availability alone does not establish engineering readiness.
+        analysis_supported=False,
         status=status,
     )
 
