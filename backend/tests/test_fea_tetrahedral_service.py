@@ -263,6 +263,12 @@ $EndElements
         def fake_run(command, **kwargs):
             output = Path(command[command.index("-o") + 1])
             output.write_text(self.MSH2, encoding="utf-8")
+            self.assertIn("-format", command)
+            self.assertIn("msh2", command)
+            geo = Path(command[2]).read_text(encoding="utf-8")
+            self.assertIn("Mesh 3;", geo)
+            self.assertNotIn("Save ", geo)
+            self.assertEqual(command[command.index("-o") + 1], str(output))
             return Mock(returncode=0, stdout="mesh complete", stderr="")
 
         result, mesh_dir = self._run_service(fake_run)
