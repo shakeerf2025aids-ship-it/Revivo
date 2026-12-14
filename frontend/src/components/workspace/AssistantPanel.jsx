@@ -655,7 +655,10 @@ function Recommendations() {
   )
 }
 
-function CadStatus() {
+function CadStatus({ reconstruction }) {
+  const canDownload = reconstruction?.status === 'completed' &&
+    reconstruction?.mode === 'single_image_approx' &&
+    reconstruction?.editable_assumptions?.profile_type === 'l_bracket'
   return (
     <section className="ws-assistant-section ws-cad-status-section">
       <div className="ws-assistant-section-title">
@@ -665,9 +668,9 @@ function CadStatus() {
       </div>
       <div className="ws-cad-status-list">
         {[
-          ['CAD generation', 'Not connected'],
-          ['OpenSCAD output', 'Not generated'],
-          ['STL export', 'Not available'],
+          ['CAD generation', canDownload ? 'Concept source available' : 'Awaiting eligible reconstruction'],
+          ['OpenSCAD output', canDownload ? 'Download enabled' : 'Not generated'],
+          ['STL export', reconstruction?.available_formats?.includes('stl') ? 'Available' : 'Not available'],
         ].map(([label, status]) => (
           <div className="ws-cad-status-row" key={label}>
             <span>{label}</span>
@@ -799,7 +802,7 @@ export default function AssistantPanel({
         />
         <EngineeringRequirements onNotice={onNotice} />
         <Recommendations />
-        <CadStatus />
+        <CadStatus reconstruction={reconstruction} />
       </div>
     </aside>
   )
