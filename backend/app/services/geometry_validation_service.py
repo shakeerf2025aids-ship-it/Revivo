@@ -661,6 +661,23 @@ def validate_reconstruction_geometry(
         overall_status = "passed"
 
     has_dim_exceeded = any(c.status == "deviation_exceeds_tolerance" for c in dim_comparisons)
+    # CAD readiness is a strict gate, not merely the absence of detected failures.
+    # A skipped or inconclusive self-intersection scan must never qualify as ready.
+    required_cad_checks = {
+        "vertices_validity",
+        "faces_validity",
+        "degenerate_triangles",
+        "normals_and_winding",
+        "connected_components",
+        "watertight_and_volume",
+        "self_intersections",
+        "bounding_box_and_units",
+    }
+    check_status_by_id = {check.check_id: check.status for check in checks}
+    required_checks_passed = all(
+        check_status_by_id.get(check_id) == "passed"
+        for check_id in required_cad_checks
+    )
     ready_for_cad = bool(
         not has_failed_check
         and not is_synthetic
@@ -669,7 +686,8 @@ def validate_reconstruction_geometry(
         and is_calibrated
         and degenerate_count == 0
         and bool(valid_normals)
-        and (self_intersections == 0)
+        and self_intersections == 0
+        and required_checks_passed
     )
 
     stats = GeometryStatisticsSummary(
