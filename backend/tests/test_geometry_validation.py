@@ -535,5 +535,35 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         self.assertFalse(_segment_intersects_triangle(p, q, a, b, c))
 
 
+    def test_coplanar_overlap_is_stable_under_large_coordinate_translation(self) -> None:
+        tri_a = np.asarray(
+            [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+            dtype=np.float64,
+        )
+        tri_b = np.asarray(
+            [[0.5, 0.5, 0.0], [2.5, 0.5, 0.0], [0.5, 2.5, 0.0]],
+            dtype=np.float64,
+        )
+        for offset in (
+            np.asarray([1e6, -1e6, 1e6]),
+            np.asarray([1e9, -1e9, 1e9]),
+        ):
+            with self.subTest(offset=offset.tolist()):
+                self.assertTrue(
+                    _coplanar_triangles_overlap(tri_a + offset, tri_b + offset)
+                )
+
+    def test_small_but_resolvable_plane_separation_is_not_coplanar(self) -> None:
+        tri_a = np.asarray(
+            [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+            dtype=np.float64,
+        )
+        tri_b = np.asarray(
+            [[0.5, 0.5, 1e-10], [2.5, 0.5, 1e-10], [0.5, 2.5, 1e-10]],
+            dtype=np.float64,
+        )
+        self.assertIsNone(_coplanar_triangles_overlap(tri_a, tri_b))
+
+
 if __name__ == "__main__":
     unittest.main()
