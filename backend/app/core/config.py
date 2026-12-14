@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     preserve_multiview_intermediates: bool = True
     dense_outlier_std_ratio: float = 2.5
     dense_voxel_downsample_size: float = 0.0
+    openscad_executable: str = "openscad"
+    openscad_timeout_seconds: int = 60
+    max_cad_stl_size_bytes: int = 50 * 1024 * 1024  # 50 MB STL limit
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE_PATH,

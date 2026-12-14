@@ -27,6 +27,8 @@ from app.schemas.reconstruction import (
     ReconstructionMode,
     ReconstructionResponse,
     ScaleCalibrationRequest,
+    CadRenderRequest,
+    CanonicalBracketSpec,
     SingleViewAssumptions,
     SingleViewProfileType,
     SurfaceMeshMethod,
@@ -37,7 +39,10 @@ from app.services.mesh_service import (
     create_synthetic_ply_fixture,
     get_geometry_capabilities,
 )
-from app.services.cad_service import write_parameterized_bracket_scad
+from app.services.cad_service import (
+    build_canonical_bracket_spec,
+    write_parameterized_bracket_scad,
+)
 from app.services.preprocessing_service import preprocess_reconstruction_images
 from app.services.reconstruction_manager import ReconstructionJobError, reconstruction_manager
 from app.utils.file_validation import FileValidationError
@@ -226,13 +231,24 @@ def download_parameterized_cad_source(
             },
         )
 
-    output_path = (
-        settings.models_storage_dir
-        / reconstruction_id
-        / "revivo_parametric_bracket.scad"
-    )
+    job_dir = (settings.models_storage_dir.resolve() / job.reconstruction_id).resolve()
+    if job_dir.parent != settings.models_storage_dir.resolve():
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "invalid_reconstruction_id", "message": "Invalid reconstruction ID path."},
+        )
+    output_path = (job_dir / "revivo_parametric_bracket.scad").resolve()
+    if output_path.parent != job_dir:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "invalid_output_path", "message": "Invalid CAD output path."},
+        )
     try:
-        cad_path = write_parameterized_bracket_scad(job.editable_assumptions, output_path)
+        cad_path = write_parameterized_bracket_scad(
+            job.editable_assumptions,
+            output_path,
+            apply_calibration=job.editable_assumptions.calibrated_base_length_mm is not None,
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=422,
@@ -243,6 +259,68 @@ def download_parameterized_cad_source(
         path=cad_path,
         media_type="application/x-openscad",
         filename=f"revivo_bracket_{reconstruction_id[:8]}.scad",
+    )
+
+
+@router.post("/cad-spec", response_model=CanonicalBracketSpec)
+def compute_canonical_cad_spec(
+    assumptions: SingleViewAssumptions,
+    apply_calibration: bool = False,
+) -> CanonicalBracketSpec:
+    """Compute the single canonical L-bracket specification shared by OpenSCAD and the 3D viewer."""
+    try:
+        return build_canonical_bracket_spec(
+            assumptions,
+            apply_calibration=bool(apply_calibration and assumptions.calibrated_base_length_mm is not None),
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_cad_assumptions", "message": str(exc)},
+        ) from exc
+
+
+@router.post("/{reconstruction_id}/cad-render", response_model=ReconstructionResponse)
+def render_parameterized_cad(
+    reconstruction_id: str,
+    payload: CadRenderRequest | None = None,
+    settings: Settings = Depends(get_settings),
+) -> ReconstructionResponse:
+    """Render parametric OpenSCAD source to STL via OpenSCAD CLI and validate geometry via Trimesh."""
+    try:
+        return reconstruction_manager.render_cad_for_job(
+            reconstruction_id=reconstruction_id,
+            request=payload or CadRenderRequest(),
+            settings=settings,
+        )
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+
+@router.get("/{reconstruction_id}/cad-stl")
+def download_rendered_cad_stl(
+    reconstruction_id: str,
+    settings: Settings = Depends(get_settings),
+) -> FileResponse:
+    """Download the OpenSCAD-rendered STL geometry for a completed reconstruction."""
+    try:
+        stl_path = reconstruction_manager.resolve_cad_stl_file(
+            reconstruction_id=reconstruction_id,
+            settings=settings,
+        )
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+    return FileResponse(
+        path=stl_path,
+        media_type="model/stl",
+        filename=f"revivo_bracket_{reconstruction_id[:8]}.stl",
     )
 
 
