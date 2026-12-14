@@ -108,8 +108,15 @@ def _coplanar_triangles_overlap(
             and ((o3 > area_tol and o4 < -area_tol) or (o3 < -area_tol and o4 > area_tol))
         )
 
-    if any(strictly_inside(point, b2) for point in a2) or any(
-        strictly_inside(point, a2) for point in b2
+    # Centroids also catch coincident triangles, where every vertex lies
+    # on the other triangle's boundary and no pair of edges properly crosses.
+    centroid_a = np.mean(a2, axis=0)
+    centroid_b = np.mean(b2, axis=0)
+    if (
+        strictly_inside(centroid_a, b2)
+        or strictly_inside(centroid_b, a2)
+        or any(strictly_inside(point, b2) for point in a2)
+        or any(strictly_inside(point, a2) for point in b2)
     ):
         return True
     for i in range(3):
