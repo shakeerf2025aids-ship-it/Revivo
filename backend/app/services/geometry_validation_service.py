@@ -39,7 +39,12 @@ def _segment_intersects_triangle(
     e2 = c - a
     h = np.cross(direction, e2)
     det = float(np.dot(e1, h))
-    if abs(det) <= 1e-10:
+    # det has cubic length units. A fixed absolute threshold incorrectly
+    # rejects valid intersections for small models and can be too permissive
+    # for very large coordinate scales.
+    det_scale = float(np.linalg.norm(direction) * np.linalg.norm(e1) * np.linalg.norm(e2))
+    det_tolerance = max(np.finfo(np.float64).tiny, 32.0 * np.finfo(np.float64).eps * det_scale)
+    if det_scale == 0.0 or abs(det) <= det_tolerance:
         return False
     inv_det = 1.0 / det
     s = p - a
