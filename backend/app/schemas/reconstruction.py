@@ -37,6 +37,8 @@ class SingleViewAssumptions(BaseModel):
     flange_height_units: float = Field(default=1.0, gt=0.1, le=20.0)
     width_units: float = Field(default=0.9, gt=0.1, le=20.0)
     thickness_units: float = Field(default=0.14, gt=0.02, le=5.0)
+    mount_hole_diameter_units: float = Field(default=0.12, gt=0.02, le=2.0)
+    mount_hole_edge_offset_units: float = Field(default=0.22, gt=0.02, le=5.0)
     calibrated_base_length_mm: float | None = Field(default=None, gt=1.0, le=5000.0)
 
 
@@ -218,8 +220,100 @@ class ReconstructionCapabilities(BaseModel):
     colmap_dense_stereo_supported: bool = False
     colmap_dense_stereo_reason: str | None = None
     colmap_commands_verified: list[str] = Field(default_factory=list)
+    openscad_available: bool = False
+    openscad_executable_configured: str | None = None
+    openscad_version: str | None = None
+    openscad_error: str | None = None
+    openscad_install_hint: str | None = None
     supported_export_formats: list[ModelFormat] = Field(default_factory=list)
     supported_surface_methods: list[SurfaceMeshMethod] = Field(default_factory=list)
+
+
+CadCheckStatus = Literal["PASS", "WARNING", "FAILED", "NOT_AVAILABLE"]
+
+
+class CanonicalBracketSpec(BaseModel):
+    profile_type: Literal["l_bracket"] = "l_bracket"
+    base_length: float
+    flange_height: float
+    width: float
+    thickness: float
+    hole_diameter: float
+    hole_edge_offset: float
+    base_hole_centers: list[list[float]]
+    upright_hole_center: list[float]
+    expected_bounding_box: list[float]
+    expected_volume: float
+    expected_surface_area: float
+    expected_hole_count: int = 3
+    units: ModelUnits = "arbitrary_model_units"
+    scale_factor: float = 1.0
+    scale_calibrated: bool = False
+    spec_warnings: list[str] = Field(default_factory=list)
+
+
+class CadAxisDeviation(BaseModel):
+    axis: Literal["X (Base Length)", "Y (Flange Height)", "Z (Width)"]
+    expected_value: float
+    actual_value: float
+    absolute_deviation: float
+    percentage_deviation: float
+    within_tolerance: bool
+    units: ModelUnits = "arbitrary_model_units"
+
+
+class CadHoleMeasurement(BaseModel):
+    hole_name: str
+    expected_center: list[float]
+    expected_diameter: float
+    measured_diameter: float | None = None
+    clear_through: bool
+    within_tolerance: bool
+
+
+class CadRenderRequest(BaseModel):
+    apply_calibration: bool | None = None
+    dimension_tolerance: float = Field(default=0.05, gt=0.0001, le=50.0)
+
+
+class CadValidationReport(BaseModel):
+    openscad_available: bool
+    openscad_version: str | None = None
+    openscad_install_hint: str | None = None
+    rendering_status: CadCheckStatus
+    stl_export_status: CadCheckStatus
+    geometry_validation_status: CadCheckStatus
+    rendering_time_seconds: float | None = None
+    command_exit_code: int | None = None
+    command_stdout_excerpt: str | None = None
+    command_stderr_excerpt: str | None = None
+    scad_download_url: str | None = None
+    stl_download_url: str | None = None
+    stl_size_bytes: int | None = None
+    units: ModelUnits = "arbitrary_model_units"
+    scale_calibrated: bool = False
+    dimension_tolerance: float = 0.05
+    expected_bounding_box: list[float] = Field(default_factory=list)
+    actual_bounding_box: list[float] = Field(default_factory=list)
+    dimension_deviations: list[CadAxisDeviation] = Field(default_factory=list)
+    vertex_count: int | None = None
+    face_count: int | None = None
+    surface_area: float | None = None
+    expected_surface_area: float | None = None
+    volume: float | None = None
+    expected_volume: float | None = None
+    watertight: bool | None = None
+    valid_volume: bool | None = None
+    degenerate_face_count: int | None = None
+    connected_components: int | None = None
+    normals_consistent: bool | None = None
+    euler_number: int | None = None
+    measured_hole_genus: int | None = None
+    hole_measurements: list[CadHoleMeasurement] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    manufacturing_ready: Literal[False] = False
+    structural_safety_verified: Literal[False] = False
 
 
 class IntermediateCleanupResponse(BaseModel):
@@ -353,6 +447,8 @@ class ReconstructionResponse(BaseModel):
     scale_calibration_record: ScaleCalibrationRecord | None = None
     quality_report: ReconstructionQualityReport | None = None
     validation_report: EngineeringValidationReport | None = None
+    cad_geometry_spec: CanonicalBracketSpec | None = None
+    cad_report: CadValidationReport | None = None
     intermediate_artifacts_retained: bool = False
     editable_assumptions: SingleViewAssumptions | None = None
     capabilities: ReconstructionCapabilities | None = None

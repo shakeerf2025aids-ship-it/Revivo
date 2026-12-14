@@ -245,3 +245,61 @@ export async function validateReconstructionGeometry(reconstructionId, payload) 
     throw extractApiError(error, 'Engineering geometry validation failed.')
   }
 }
+
+export async function downloadParameterizedCadSource(reconstructionId) {
+  try {
+    const response = await api.get(
+      `/api/reconstructions/${reconstructionId}/cad-source`,
+      { responseType: 'blob', timeout: 30000 },
+    )
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Failed to download parameterized OpenSCAD source.')
+  }
+}
+
+export async function fetchCanonicalBracketSpec(assumptions, { applyCalibration = false } = {}) {
+  try {
+    const response = await api.post('/api/reconstructions/cad-spec', assumptions, {
+      params: { apply_calibration: Boolean(applyCalibration) },
+      timeout: 15000,
+    })
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Invalid L-bracket CAD parameters.')
+  }
+}
+
+export async function renderParameterizedCadStl(
+  reconstructionId,
+  { applyCalibration = null, dimensionTolerance = 0.05 } = {},
+) {
+  try {
+    const payload = {
+      dimension_tolerance: Number(dimensionTolerance),
+    }
+    if (applyCalibration !== null && applyCalibration !== undefined) {
+      payload.apply_calibration = Boolean(applyCalibration)
+    }
+    const response = await api.post(
+      `/api/reconstructions/${reconstructionId}/cad-render`,
+      payload,
+      { timeout: 90000 },
+    )
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Failed to render and validate OpenSCAD STL.')
+  }
+}
+
+export async function downloadRenderedCadStl(reconstructionId) {
+  try {
+    const response = await api.get(
+      `/api/reconstructions/${reconstructionId}/cad-stl`,
+      { responseType: 'blob', timeout: 30000 },
+    )
+    return response.data
+  } catch (error) {
+    throw extractApiError(error, 'Failed to download rendered CAD STL.')
+  }
+}

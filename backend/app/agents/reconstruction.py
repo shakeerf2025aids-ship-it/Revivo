@@ -9,6 +9,7 @@ from app.schemas.reconstruction import (
     SingleViewAssumptions,
     SourceImageReference,
 )
+from app.services.cad_service import build_canonical_bracket_spec
 from app.services.mesh_service import GeometryProcessingError, get_geometry_capabilities
 from app.services.multiview_service import MultiViewReconstructionError, run_multiview_reconstruction
 from app.services.single_view_service import run_single_image_reconstruction
@@ -69,6 +70,15 @@ class ReconstructionAgent:
                 is_source_preserved=False,
             )
 
+            capabilities = get_geometry_capabilities(settings)
+            cad_spec = (
+                build_canonical_bracket_spec(
+                    result.assumptions,
+                    apply_calibration=result.assumptions.calibrated_base_length_mm is not None,
+                )
+                if result.assumptions.profile_type == "l_bracket"
+                else None
+            )
             return ReconstructionResponse(
                 reconstruction_id=reconstruction_id,
                 mode=mode,
@@ -93,6 +103,8 @@ class ReconstructionAgent:
                 processing_errors=[],
                 artifacts=[approx_artifact],
                 editable_assumptions=result.assumptions,
+                cad_geometry_spec=cad_spec,
+                cad_report=None,
                 capabilities=capabilities,
             )
 

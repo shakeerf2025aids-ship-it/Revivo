@@ -78,3 +78,57 @@ export function formatDataOriginLabel(qualityReport, reconstruction) {
       return 'Real Photogrammetry'
   }
 }
+
+export function getCadBadgeTone(cadStatus) {
+  switch (cadStatus) {
+    case 'PASS':
+      return 'saved'
+    case 'FAILED':
+      return 'failed'
+    case 'WARNING':
+      return 'unsaved'
+    case 'NOT_AVAILABLE':
+    default:
+      return 'pending'
+  }
+}
+
+export function deriveCadValidationUiState({ reconstruction, capabilities }) {
+  const isEligibleConcept =
+    reconstruction?.status === 'completed' &&
+    reconstruction?.mode === 'single_image_approx' &&
+    reconstruction?.editable_assumptions?.profile_type === 'l_bracket'
+
+  const report = reconstruction?.cad_report || null
+  const openscadAvailable =
+    report !== null && report !== undefined
+      ? Boolean(report.openscad_available)
+      : Boolean(capabilities?.openscad_available)
+
+  const openscadVersion = report?.openscad_version || capabilities?.openscad_version || null
+  const openscadInstallHint =
+    report?.openscad_install_hint || capabilities?.openscad_install_hint || capabilities?.openscad_error || null
+
+  const renderingStatus = report
+    ? report.rendering_status
+    : !openscadAvailable
+      ? 'NOT_AVAILABLE'
+      : 'NOT_AVAILABLE'
+
+  const stlExportStatus = report ? report.stl_export_status : 'NOT_AVAILABLE'
+  const geometryValidationStatus = report ? report.geometry_validation_status : 'NOT_AVAILABLE'
+
+  return {
+    isEligibleConcept,
+    openscadAvailable,
+    openscadStatusLabel: openscadAvailable ? 'PASS' : 'NOT_AVAILABLE',
+    openscadVersion,
+    openscadInstallHint,
+    renderingStatus,
+    stlExportStatus,
+    geometryValidationStatus,
+    canDownloadScad: Boolean(isEligibleConcept),
+    canDownloadStl: Boolean(isEligibleConcept && report?.stl_export_status === 'PASS'),
+    report,
+  }
+}

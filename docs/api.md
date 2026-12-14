@@ -41,6 +41,11 @@ Reports actual runtime geometry and photogrammetry capabilities without pretendi
 - `scipy_surface_meshing_available`: boolean
 - `colmap_cpu_only_default`: boolean
 - `supported_surface_methods`: `["auto", "scipy_alpha_shape"]` (plus `"colmap_poisson"` when COLMAP is operational)
+- `openscad_available`: boolean (`true` only when configured `OPENSCAD_EXECUTABLE` executes `--version` cleanly)
+- `openscad_executable_configured`: string or `null`
+- `openscad_version`: string or `null`
+- `openscad_error`: string or `null`
+- `openscad_install_hint`: string or `null`
 
 ### `POST /api/reconstructions`
 Creates an asynchronous reconstruction job (`202 Accepted`).
@@ -91,3 +96,19 @@ Removes retained `colmap_work` intermediate artifacts for `reconstruction_id` wh
 
 ### `POST /api/reconstructions/fixtures/ply?kind=point_cloud|mesh|dense_point_cloud`
 Generates a labeled synthetic PLY test fixture (`is_synthetic_test_fixture: true`) to verify PLY browser rendering and CPU point-cloud-to-surface-mesh processing independently of COLMAP. Not reconstructed product geometry.
+
+---
+
+## Parametric OpenSCAD CAD Generation & STL Validation
+
+### `POST /api/reconstructions/cad-spec`
+Validates `SingleViewAssumptions` and returns the canonical `CanonicalBracketSpec` (bounding box, volume, surface area, mounting hole center coordinates, and units) shared between OpenSCAD export and the Three.js preview. Supports optional query param `apply_calibration=true` when `calibrated_base_length_mm` is set.
+
+### `GET /api/reconstructions/{reconstruction_id}/cad-source`
+Generates and downloads an editable `.scad` OpenSCAD script (`application/x-openscad`) confined inside the reconstruction storage directory. Applies calibrated millimeter scaling automatically when `calibrated_base_length_mm` is set.
+
+### `POST /api/reconstructions/{reconstruction_id}/cad-render`
+Accepts `{ "apply_calibration": bool | null, "dimension_tolerance": float }` and runs the configured OpenSCAD CLI via subprocess argument arrays (with timeout and temporary-file cleanup) to export `revivo_parametric_bracket.stl`, then validates the STL with Trimesh (file integrity, vertex/face counts, bounding box, axis deviations, surface area, volume, watertightness, degenerate faces, connected components, normal consistency, and hole clearance/genus checks). Returns updated `ReconstructionResponse` containing `cad_report` (`PASS`, `WARNING`, `FAILED`, or `NOT_AVAILABLE`; never claims `manufacturing_ready`).
+
+### `GET /api/reconstructions/{reconstruction_id}/cad-stl`
+Downloads the OpenSCAD-rendered STL artifact (`model/stl`) after a successful `cad-render` export. Returns `404` or `409` if no valid STL has been rendered.

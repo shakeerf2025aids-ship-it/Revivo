@@ -9,6 +9,8 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.schemas.reconstruction import (
     ArtifactSummary,
+    CadRenderRequest,
+    CadValidationReport,
     EngineeringValidationReport,
     GeometryMetadataResponse,
     GeometryValidationRequest,
@@ -24,6 +26,10 @@ from app.schemas.reconstruction import (
     SingleViewAssumptions,
     SourceImageReference,
     SurfaceMeshRequest,
+)
+from app.services.cad_service import (
+    build_canonical_bracket_spec,
+    render_and_validate_parametric_cad,
 )
 from app.services.calibration_service import (
     build_reconstruction_quality_report,
@@ -658,7 +664,24 @@ class ReconstructionManager:
             )
         except GeometryProcessingError as exc:
             raise ReconstructionJobError(exc.message, status_code=exc.status_code, code=exc.code) from exc
-        return self._save_job(settings, calibrated.model_copy(update={"validation_report": None}))
+        cad_spec = (
+            build_canonical_bracket_spec(
+                calibrated.editable_assumptions,
+                apply_calibration=calibrated.editable_assumptions.calibrated_base_length_mm is not None,
+            )
+            if calibrated.editable_assumptions and calibrated.editable_assumptions.profile_type == "l_bracket"
+            else calibrated.cad_geometry_spec
+        )
+        return self._save_job(
+            settings,
+            calibrated.model_copy(
+                update={
+                    "validation_report": None,
+                    "cad_report": None,
+                    "cad_geometry_spec": cad_spec,
+                }
+            ),
+        )
 
     def validate_job(
         self,
@@ -713,6 +736,96 @@ class ReconstructionManager:
     ) -> bytes:
         report = self.get_validation_report(reconstruction_id, settings)
         return generate_validation_pdf_bytes(report)
+
+    def render_cad_for_job(
+        self,
+        reconstruction_id: str,
+        request: CadRenderRequest,
+        settings: Settings,
+    ) -> ReconstructionResponse:
+        job = self.get_job(reconstruction_id, settings)
+        if job.status != "completed":
+            raise ReconstructionJobError(
+                f"CAD rendering requires a completed reconstruction (current status: '{job.status}').",
+                status_code=409,
+                code="job_not_completed",
+            )
+        if job.editable_assumptions is None or job.editable_assumptions.profile_type != "l_bracket":
+            raise ReconstructionJobError(
+                "Parametric OpenSCAD rendering is currently implemented only for completed L-bracket concepts.",
+                status_code=422,
+                code="cad_assumptions_unavailable",
+            )
+
+        model_dir = self._job_dir(settings.models_storage_dir, reconstruction_id)
+        try:
+            has_calibration = job.editable_assumptions.calibrated_base_length_mm is not None
+            apply_cal = bool(
+                request.apply_calibration
+                if request.apply_calibration is not None
+                else has_calibration
+            )
+            if apply_cal and not has_calibration:
+                raise ReconstructionJobError(
+                    "Cannot apply physical calibration to CAD render because no calibrated base length is set.",
+                    status_code=422,
+                    code="calibration_not_set",
+                )
+            spec = build_canonical_bracket_spec(
+                job.editable_assumptions,
+                apply_calibration=apply_cal,
+            )
+            report = render_and_validate_parametric_cad(
+                reconstruction_id=reconstruction_id,
+                assumptions=job.editable_assumptions,
+                job_dir=model_dir,
+                settings=settings,
+                apply_calibration=apply_cal,
+                dimension_tolerance=request.dimension_tolerance,
+            )
+        except ValueError as exc:
+            raise ReconstructionJobError(
+                str(exc),
+                status_code=422,
+                code="invalid_cad_assumptions",
+            ) from exc
+
+        updated = job.model_copy(
+            update={
+                "cad_geometry_spec": spec,
+                "cad_report": report,
+            }
+        )
+        return self._save_job(settings, updated)
+
+    def resolve_cad_stl_file(
+        self,
+        reconstruction_id: str,
+        settings: Settings,
+    ) -> Path:
+        job = self.get_job(reconstruction_id, settings)
+        if job.cad_report is None:
+            raise ReconstructionJobError(
+                "No rendered OpenSCAD STL exists yet for this reconstruction. Run CAD rendering first.",
+                status_code=404,
+                code="cad_stl_not_rendered",
+            )
+        if job.cad_report.stl_export_status != "PASS":
+            raise ReconstructionJobError(
+                "OpenSCAD STL export did not succeed for the latest CAD render.",
+                status_code=409,
+                code="cad_stl_export_unavailable",
+            )
+
+        job_dir = self._job_dir(settings.models_storage_dir, reconstruction_id)
+        stl_path = (job_dir / "revivo_parametric_bracket.stl").resolve()
+        if stl_path.parent != job_dir or not stl_path.is_file():
+            raise ReconstructionJobError(
+                "Rendered CAD STL file was not found inside the reconstruction storage directory.",
+                status_code=404,
+                code="cad_stl_missing",
+            )
+        return stl_path
 
 
 reconstruction_manager = ReconstructionManager()

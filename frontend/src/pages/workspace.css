@@ -169,6 +169,12 @@
   background: rgba(149, 169, 176, .07);
 }
 
+.ws-status-badge--failed {
+  border-color: rgba(255, 115, 115, .28);
+  color: #ff7373;
+  background: rgba(255, 115, 115, .08);
+}
+
 .ws-window-control {
   width: 26px;
   height: 26px;

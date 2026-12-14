@@ -294,6 +294,12 @@ export default function Workspace() {
     }
   }
 
+  function handleCadSourceGenerated(fileName, source) {
+    setFiles((current) => ({ ...current, [fileName]: source }))
+    setActiveFile(fileName)
+    setIsSaved(true)
+  }
+
   function updateActiveCode(nextCode) {
     setFiles((current) => ({ ...current, [activeFile]: nextCode }))
     setIsSaved(false)
@@ -340,6 +346,7 @@ export default function Workspace() {
         onGridToggle={() => handleCommand('grid')}
         onNewFile={createEditorTab}
         onNotice={setNotice}
+        onCadSourceGenerated={handleCadSourceGenerated}
         onReconstructionChange={setActiveReconstruction}
         onSelectFile={setActiveFile}
         reconstruction={activeReconstruction}

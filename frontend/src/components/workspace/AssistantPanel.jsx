@@ -6,7 +6,6 @@ import {
   FileImage,
   FileText,
   Info,
-  Layers3,
   LoaderCircle,
   Plus,
   Sparkles,
@@ -16,6 +15,7 @@ import {
 } from 'lucide-react'
 import { analyzeProductImage } from '../../services/api'
 import StatusBadge from '../common/StatusBadge'
+import CadValidationSection from './CadValidationSection'
 import GeometryValidationSection from './GeometryValidationSection'
 import ReconstructionSection from './ReconstructionSection'
 
@@ -655,32 +655,9 @@ function Recommendations() {
   )
 }
 
-function CadStatus() {
-  return (
-    <section className="ws-assistant-section ws-cad-status-section">
-      <div className="ws-assistant-section-title">
-        <span className="ws-section-index">6.</span>
-        <h3>CAD Generation</h3>
-        <Layers3 aria-hidden="true" className="ws-collapse-icon" size={16} />
-      </div>
-      <div className="ws-cad-status-list">
-        {[
-          ['CAD generation', 'Not connected'],
-          ['OpenSCAD output', 'Not generated'],
-          ['STL export', 'Not available'],
-        ].map(([label, status]) => (
-          <div className="ws-cad-status-row" key={label}>
-            <span>{label}</span>
-            <StatusBadge tone="pending">{status}</StatusBadge>
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
 export default function AssistantPanel({
   onNotice,
+  onCadSourceGenerated,
   onReconstructionChange,
   reconstruction,
 }) {
@@ -788,6 +765,7 @@ export default function AssistantPanel({
         <ReconstructionSection
           analysisResult={analysisResult}
           onNotice={onNotice}
+          onCadSourceGenerated={onCadSourceGenerated}
           onReconstructionChange={onReconstructionChange}
           reconstruction={reconstruction}
           singleImageFile={selectedFile}
@@ -799,7 +777,11 @@ export default function AssistantPanel({
         />
         <EngineeringRequirements onNotice={onNotice} />
         <Recommendations />
-        <CadStatus />
+        <CadValidationSection
+          onNotice={onNotice}
+          onReconstructionChange={onReconstructionChange}
+          reconstruction={reconstruction}
+        />
       </div>
     </aside>
   )

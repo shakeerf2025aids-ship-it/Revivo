@@ -235,8 +235,11 @@ def get_colmap_version(settings: Settings | None = None) -> str | None:
 
 
 def get_geometry_capabilities(settings: Settings | None = None) -> ReconstructionCapabilities:
+    from app.services.cad_service import probe_openscad_executable
+
     active = settings or get_settings()
     probe = probe_colmap_executable(active)
+    openscad_probe = probe_openscad_executable(active)
     surface_methods: list[str] = ["auto", "scipy_alpha_shape"]
     if probe.operational:
         surface_methods.append("colmap_poisson")
@@ -254,6 +257,11 @@ def get_geometry_capabilities(settings: Settings | None = None) -> Reconstructio
         colmap_dense_stereo_supported=probe.dense_stereo_supported,
         colmap_dense_stereo_reason=probe.dense_stereo_reason,
         colmap_commands_verified=list(probe.commands_verified),
+        openscad_available=openscad_probe.operational,
+        openscad_executable_configured=openscad_probe.configured_executable,
+        openscad_version=openscad_probe.version if openscad_probe.operational else None,
+        openscad_error=openscad_probe.error,
+        openscad_install_hint=openscad_probe.install_hint,
         supported_export_formats=["glb", "stl", "ply"],
         supported_surface_methods=surface_methods,
     )

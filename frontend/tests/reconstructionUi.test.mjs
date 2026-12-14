@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url'
 import {
   MAX_FILE_SIZE,
   classifyArtifactBadge,
+  deriveCadValidationUiState,
   formatDataOriginLabel,
   formatRegisteredViewsSummary,
   formatTuple,
+  getCadBadgeTone,
   getExtension,
   validateImageFile,
 } from '../src/utils/reconstructionHelpers.js'
@@ -97,4 +99,98 @@ test('ReconstructionSection wires real backend multi-view, dense filtering, and 
   assert.match(validationSrc, /Run Geometry Validation/)
   assert.match(validationSrc, /Dimensional Comparison/)
   assert.match(validationSrc, /validation-report\.pdf/)
+})
+
+test('CAD validation helpers and UI state cover PASS, WARNING, FAILED, NOT_AVAILABLE, and downloads', () => {
+  assert.equal(getCadBadgeTone('PASS'), 'saved')
+  assert.equal(getCadBadgeTone('WARNING'), 'unsaved')
+  assert.equal(getCadBadgeTone('FAILED'), 'failed')
+  assert.equal(getCadBadgeTone('NOT_AVAILABLE'), 'pending')
+
+  const baseRecon = {
+    reconstruction_id: 'abc12345',
+    status: 'completed',
+    mode: 'single_image_approx',
+    editable_assumptions: { profile_type: 'l_bracket' },
+  }
+
+  const missingOpenScad = deriveCadValidationUiState({
+    reconstruction: baseRecon,
+    capabilities: {
+      openscad_available: false,
+      openscad_install_hint: 'Install OpenSCAD CLI.',
+    },
+  })
+  assert.equal(missingOpenScad.openscadStatusLabel, 'NOT_AVAILABLE')
+  assert.equal(missingOpenScad.renderingStatus, 'NOT_AVAILABLE')
+  assert.equal(missingOpenScad.canDownloadScad, true)
+  assert.equal(missingOpenScad.canDownloadStl, false)
+  assert.match(missingOpenScad.openscadInstallHint, /Install OpenSCAD/)
+
+  const failedRender = deriveCadValidationUiState({
+    reconstruction: {
+      ...baseRecon,
+      cad_report: {
+        openscad_available: true,
+        rendering_status: 'FAILED',
+        stl_export_status: 'FAILED',
+        geometry_validation_status: 'FAILED',
+      },
+    },
+    capabilities: { openscad_available: true },
+  })
+  assert.equal(failedRender.renderingStatus, 'FAILED')
+  assert.equal(failedRender.canDownloadStl, false)
+
+  const passedRender = deriveCadValidationUiState({
+    reconstruction: {
+      ...baseRecon,
+      cad_report: {
+        openscad_available: true,
+        rendering_status: 'PASS',
+        stl_export_status: 'PASS',
+        geometry_validation_status: 'PASS',
+      },
+    },
+    capabilities: { openscad_available: true },
+  })
+  assert.equal(passedRender.openscadStatusLabel, 'PASS')
+  assert.equal(passedRender.geometryValidationStatus, 'PASS')
+  assert.equal(passedRender.canDownloadStl, true)
+  assert.equal(passedRender.canDownloadScad, true)
+})
+
+test('CAD validation panel, Three.js bracket model, and single-canonical API routes are wired cleanly', () => {
+  const apiSrc = readFileSync(path.join(frontendRoot, 'src/services/api.js'), 'utf8')
+  const sectionSrc = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/ReconstructionSection.jsx'),
+    'utf8',
+  )
+  const cadPanelSrc = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/CadValidationSection.jsx'),
+    'utf8',
+  )
+  const bracketSrc = readFileSync(
+    path.join(frontendRoot, 'src/components/model-viewer/BracketModel.jsx'),
+    'utf8',
+  )
+
+  assert.match(apiSrc, /\/api\/reconstructions\/cad-spec/)
+  assert.match(apiSrc, /\/cad-render/)
+  assert.match(apiSrc, /\/cad-stl/)
+  assert.doesNotMatch(sectionSrc, /getMountingHoleValidation/)
+  assert.match(sectionSrc, /fetchCanonicalBracketSpec/)
+  assert.match(bracketSrc, /geometrySpec/)
+  assert.match(bracketSrc, /base_hole_centers/)
+  assert.match(bracketSrc, /upright_hole_center/)
+  assert.match(cadPanelSrc, /OpenSCAD availability/)
+  assert.match(cadPanelSrc, /Rendering status/)
+  assert.match(cadPanelSrc, /STL export status/)
+  assert.match(cadPanelSrc, /Geometry validation/)
+  assert.match(cadPanelSrc, /Expected Bounding Box/)
+  assert.match(cadPanelSrc, /Actual Bounding Box/)
+  assert.match(cadPanelSrc, /Dimension Deviations/)
+  assert.match(cadPanelSrc, /Download STL/)
+  assert.match(cadPanelSrc, /Download SCAD/)
+  assert.match(cadPanelSrc, /Not manufacturing-ready/)
 })

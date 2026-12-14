@@ -16,6 +16,8 @@ import {
   cleanupReconstructionIntermediates,
   createPlyTestFixture,
   createReconstruction,
+  downloadParameterizedCadSource,
+  fetchCanonicalBracketSpec,
   generateSurfaceMesh,
   getApiUrl,
   getReconstructionCapabilities,
@@ -35,6 +37,7 @@ import {
 export default function ReconstructionSection({
   analysisResult = null,
   onNotice,
+  onCadSourceGenerated,
   onReconstructionChange,
   reconstruction,
   singleImageFile,
@@ -52,6 +55,8 @@ export default function ReconstructionSection({
     flange_height_units: 1.0,
     width_units: 0.9,
     thickness_units: 0.14,
+    mount_hole_diameter_units: 0.12,
+    mount_hole_edge_offset_units: 0.22,
     calibrated_base_length_mm: '',
   })
   const [suggestedFromAnalysis, setSuggestedFromAnalysis] = useState('')
@@ -76,6 +81,7 @@ export default function ReconstructionSection({
   })
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [geometryDetails, setGeometryDetails] = useState(null)
+  const [cadSpecError, setCadSpecError] = useState('')
   const [requestError, setRequestError] = useState('')
 
   useEffect(() => {
@@ -135,6 +141,48 @@ export default function ReconstructionSection({
     }
   }
 
+  async function handleOpenCadSource() {
+    if (!reconstruction?.reconstruction_id || reconstruction.status !== 'completed') return
+    setRequestError('')
+    setIsSubmitting(true)
+    try {
+      const blob = await downloadParameterizedCadSource(reconstruction.reconstruction_id)
+      const source = await blob.text()
+      const fileName = `revivo_bracket_${reconstruction.reconstruction_id.slice(0, 8)}.scad`
+      onCadSourceGenerated?.(fileName, source)
+      onNotice?.('Opened editable OpenSCAD concept source in the code editor. Dimensions remain assumptions, not verified measurements.')
+    } catch (error) {
+      const message = error?.message || 'Unable to open OpenSCAD source.'
+      setRequestError(message)
+      onNotice?.(message)
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  async function handleDownloadCadSource() {
+    if (!reconstruction?.reconstruction_id || reconstruction.status !== 'completed') return
+    setRequestError('')
+    setIsSubmitting(true)
+    try {
+      const blob = await downloadParameterizedCadSource(reconstruction.reconstruction_id)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `revivo_bracket_${reconstruction.reconstruction_id.slice(0, 8)}.scad`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      onNotice?.('Downloaded editable OpenSCAD concept source. Verify all dimensions and assumptions before engineering use.')
+    } catch (error) {
+      const message = error?.message || 'Unable to download OpenSCAD source.'
+      setRequestError(message)
+      onNotice?.(message)
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
   async function handleCleanupIntermediates() {
     if (!reconstruction?.reconstruction_id) return
     setRequestError('')
@@ -236,16 +284,82 @@ export default function ReconstructionSection({
     setMultiFiles((current) => current.filter((_, idx) => idx !== index))
   }
 
+  const reconstructionRef = useRef(reconstruction)
+  reconstructionRef.current = reconstruction
+
+  useEffect(() => {
+    if (assumptions.profile_type !== 'l_bracket') {
+      setCadSpecError('')
+      return undefined
+    }
+
+    const base = Number(assumptions.base_length_units)
+    const height = Number(assumptions.flange_height_units)
+    const width = Number(assumptions.width_units)
+    const thickness = Number(assumptions.thickness_units)
+    const diameter = Number(assumptions.mount_hole_diameter_units)
+    const offset = Number(assumptions.mount_hole_edge_offset_units)
+    if (![base, height, width, thickness, diameter, offset].every((v) => Number.isFinite(v) && v > 0)) {
+      setCadSpecError('All L-bracket and mounting-hole dimensions must be positive numbers.')
+      return undefined
+    }
+
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const applyCal = Boolean(String(assumptions.calibrated_base_length_mm ?? '').trim())
+        const spec = await fetchCanonicalBracketSpec(buildAssumptionsPayload(), {
+          applyCalibration: applyCal,
+        })
+        if (cancelled) return
+        setCadSpecError('')
+        const currentRecon = reconstructionRef.current
+        if (currentRecon?.mode === 'single_image_approx' && currentRecon?.status === 'completed') {
+          onReconstructionChange({
+            ...currentRecon,
+            cad_geometry_spec: spec,
+          })
+        }
+      } catch (error) {
+        if (cancelled) return
+        if (error?.status === 422 || error?.status === 400) {
+          setCadSpecError(error.message)
+        }
+      }
+    }, 150)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assumptions])
+
   function updateAssumptionField(field, value) {
-    setAssumptions((current) => ({
-      ...current,
-      [field]:
-        field === 'profile_type'
-          ? value
-          : field === 'calibrated_base_length_mm'
-            ? value
-            : Number(value),
-    }))
+    const nextValue =
+      field === 'profile_type' || field === 'calibrated_base_length_mm'
+        ? value
+        : Number(value)
+    setAssumptions((current) => ({ ...current, [field]: nextValue }))
+
+    // Keep the concept viewport assumptions aligned while editing;
+    // canonical geometry spec & CAD report refresh from backend endpoints.
+    if (reconstruction?.mode === 'single_image_approx' && reconstruction?.status === 'completed') {
+      const validNumeric =
+        field === 'profile_type' ||
+        field === 'calibrated_base_length_mm' ||
+        (Number.isFinite(nextValue) && nextValue > 0)
+      if (validNumeric) {
+        onReconstructionChange({
+          ...reconstruction,
+          cad_report: null,
+          editable_assumptions: {
+            ...(reconstruction.editable_assumptions || buildAssumptionsPayload()),
+            [field]: field === 'calibrated_base_length_mm' && value === '' ? null : nextValue,
+          },
+        })
+      }
+    }
   }
 
   function buildAssumptionsPayload() {
@@ -256,6 +370,8 @@ export default function ReconstructionSection({
       flange_height_units: Number(assumptions.flange_height_units),
       width_units: Number(assumptions.width_units),
       thickness_units: Number(assumptions.thickness_units),
+      mount_hole_diameter_units: Number(assumptions.mount_hole_diameter_units),
+      mount_hole_edge_offset_units: Number(assumptions.mount_hole_edge_offset_units),
       calibrated_base_length_mm: rawCal ? Number(rawCal) : null,
     }
   }
@@ -631,6 +747,37 @@ export default function ReconstructionSection({
                 value={assumptions.thickness_units}
               />
             </label>
+            <label className="ws-field-row" htmlFor="recon-hole-diameter">
+              <span>Mounting Hole Diameter (units)</span>
+              <input
+                disabled={isSubmitting || assumptions.profile_type !== 'l_bracket'}
+                id="recon-hole-diameter"
+                max="2"
+                min="0.02"
+                onChange={(e) => updateAssumptionField('mount_hole_diameter_units', e.target.value)}
+                step="0.02"
+                type="number"
+                value={assumptions.mount_hole_diameter_units}
+              />
+            </label>
+            <label className="ws-field-row" htmlFor="recon-hole-offset">
+              <span>Hole Edge Offset (units)</span>
+              <input
+                disabled={isSubmitting || assumptions.profile_type !== 'l_bracket'}
+                id="recon-hole-offset"
+                max="5"
+                min="0.02"
+                onChange={(e) => updateAssumptionField('mount_hole_edge_offset_units', e.target.value)}
+                step="0.02"
+                type="number"
+                value={assumptions.mount_hole_edge_offset_units}
+              />
+            </label>
+            {cadSpecError && (
+              <p className="ws-validation-error" role="alert">
+                {cadSpecError}
+              </p>
+            )}
             <label className="ws-field-row" htmlFor="recon-calibrated-mm">
               <span>Ref. Base Length (mm, opt.)</span>
               <input
@@ -789,7 +936,9 @@ export default function ReconstructionSection({
           className="ws-analyze-button"
           disabled={
             isSubmitting ||
-            (mode === 'single_image_approx' ? !singleImageFile : multiFiles.length < 2)
+            (mode === 'single_image_approx'
+              ? !singleImageFile || Boolean(cadSpecError)
+              : multiFiles.length < 2)
           }
           onClick={handleStartReconstruction}
           type="button"
@@ -810,7 +959,7 @@ export default function ReconstructionSection({
         {canUpdateAssumptions && (
           <button
             className="ws-subtle-button ws-recon-secondary-btn"
-            disabled={isSubmitting}
+            disabled={isSubmitting || Boolean(cadSpecError)}
             onClick={handleUpdateAssumptions}
             type="button"
           >
@@ -1480,6 +1629,29 @@ export default function ReconstructionSection({
           {(reconstruction.available_formats?.length > 0 ||
             reconstruction.intermediate_artifacts_retained) && (
             <div className="ws-export-row">
+              {reconstruction.status === 'completed' &&
+                reconstruction.mode === 'single_image_approx' &&
+                reconstruction.editable_assumptions?.profile_type === 'l_bracket' && (
+                  <>
+                  <button
+                    className="ws-subtle-button"
+                    disabled={isSubmitting}
+                    onClick={handleDownloadCadSource}
+                    type="button"
+                  >
+                    <Download aria-hidden="true" size={13} />
+                    Download OpenSCAD Concept
+                  </button>
+                  <button
+                    className="ws-subtle-button"
+                    disabled={isSubmitting}
+                    onClick={handleOpenCadSource}
+                    type="button"
+                  >
+                    Open in Code Editor
+                  </button>
+                  </>
+                )}
               {reconstruction.available_formats?.map((fmt) => (
                 <a
                   className="ws-subtle-button"
