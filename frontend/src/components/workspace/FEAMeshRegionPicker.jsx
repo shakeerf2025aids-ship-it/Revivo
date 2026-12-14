@@ -137,12 +137,13 @@ function MeshScene({ preview, selectedLoad, selectedSupport, onNodeClick }) {
   )
 }
 
-export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNotice }) {
+export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNotice, onSelectionChange }) {
   const [preview, setPreview] = useState(null)
   const [mode, setMode] = useState('load')
   const [loadIds, setLoadIds] = useState([])
   const [supportIds, setSupportIds] = useState([])
   const [saved, setSaved] = useState(null)
+  const [regionRevision, setRegionRevision] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const previewRequestRef = useRef(0)
@@ -194,27 +195,39 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
         if (!isCurrentRequest()) return
         if (matchesMeshIdentity(existing, requestedIdentity)) {
           const validationError = validateRegionIds(existing.load_node_ids, existing.support_node_ids, data)
-          if (validationError) {
+          if (!existing.mesh_identity_current || validationError) {
+            setRegionRevision(existing.region_revision)
             setLoadIds([])
             setSupportIds([])
             setSaved(null)
-            setError(validationError + ' Existing saved regions were not loaded.')
+            onSelectionChange?.(null)
+            setError(
+              !existing.mesh_identity_current
+                ? 'Saved regions refer to a stale mesh identity and were not loaded.'
+                : validationError + ' Existing saved regions were not loaded.',
+            )
           } else {
+            setRegionRevision(existing.region_revision)
             setLoadIds(existing.load_node_ids)
             setSupportIds(existing.support_node_ids)
             setSaved(existing)
+            onSelectionChange?.(existing)
           }
         } else {
+          setRegionRevision(existing.region_revision)
           setLoadIds([])
           setSupportIds([])
           setSaved(null)
+          onSelectionChange?.(null)
           setError('Saved regions belong to a different reconstruction or mesh and were not loaded.')
         }
       } catch (err) {
         if (!isCurrentRequest()) return
+        setRegionRevision(err.status === 404 ? 0 : null)
         setLoadIds([])
         setSupportIds([])
         setSaved(null)
+        onSelectionChange?.(null)
         if (err.status !== 404) {
           setError(`Unable to verify saved regions; none were loaded. ${err.message || ''}`.trim())
         }
@@ -226,10 +239,12 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
       setLoadIds([])
       setSupportIds([])
       setSaved(null)
+      setRegionRevision(null)
+      onSelectionChange?.(null)
     } finally {
       if (isCurrentRequest()) setBusy(false)
     }
-  }, [canLoad, identityKey, reconstructionId, readiness?.msh_sha256, readiness?.source_stl_sha256])
+  }, [canLoad, identityKey, onSelectionChange, reconstructionId, readiness?.msh_sha256, readiness?.source_stl_sha256])
 
   useEffect(() => {
     previewRequestRef.current += 1
@@ -239,14 +254,16 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
     setLoadIds([])
     setSupportIds([])
     setSaved(null)
+    setRegionRevision(null)
     setError('')
+    onSelectionChange?.(null)
     setBusy(false)
     if (canLoad) loadPreview()
     return () => {
       previewRequestRef.current += 1
       saveRequestRef.current += 1
     }
-  }, [canLoad, identityKey, loadPreview])
+  }, [canLoad, identityKey, loadPreview, onSelectionChange])
 
   function selectNode(id) {
     if (busy || !canLoad || !Number.isSafeInteger(id) || id <= 0 || !availableNodeIds.has(id)) return
@@ -259,9 +276,14 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
       setLoadIds((current) => current.filter((v) => v !== id))
     }
     setSaved(null)
+    onSelectionChange?.(null)
   }
 
   async function saveSelection() {
+    if (regionRevision === null) {
+      setError('Reload the current region revision before saving changes.')
+      return
+    }
     if (!preview || !loadIds.length || !supportIds.length || !matchesMeshIdentity(preview, identity)) {
       setError('Select at least one load node and one support node.')
       return
@@ -287,6 +309,7 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
     setError('')
     try {
       const result = await saveFEARegionSelection(reconstructionId, {
+        expected_revision: regionRevision,
         msh_sha256: identity.mshSha256,
         source_stl_sha256: identity.sourceStlSha256,
         load_node_ids: loadSnapshot,
@@ -298,10 +321,15 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
         setError('Selection changed while saving. Review the current node IDs and save again.')
         return
       }
-      if (!matchesSavedSelection(result, identity, loadSnapshot, supportSnapshot)) {
+      if (
+        !matchesSavedSelection(result, identity, loadSnapshot, supportSnapshot) ||
+        result.region_revision !== regionRevision + 1
+      ) {
         throw new Error('Save response does not match the current reconstruction, mesh, or selected node IDs.')
       }
+      setRegionRevision(result.region_revision)
       setSaved(result)
+      onSelectionChange?.(result)
       onNotice?.('Mesh node regions saved against the current validated mesh. Solver remains blocked for engineering review.')
     } catch (err) {
       if (isCurrentRequest()) setError(err.message || 'Unable to save mesh node regions.')
@@ -323,6 +351,7 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
     if (region === 'load' || region === 'all') setLoadIds([])
     if (region === 'support' || region === 'all') setSupportIds([])
     setSaved(null)
+    onSelectionChange?.(null)
   }
   return (
     <div className="ws-subblock ws-fea-region-editor">
@@ -363,7 +392,7 @@ export default function FEAMeshRegionPicker({ reconstructionId, readiness, onNot
                 <p className="ws-muted-note">Review these node IDs against the real mounting and loading interfaces before saving. Node counts do not establish physically correct boundary conditions.</p>
               </div>
               <div className="ws-export-row">
-                <button type="button" className="ws-primary-button" onClick={saveSelection} disabled={busy || !loadIds.length || !supportIds.length}>Save Mesh Regions</button>
+                <button type="button" className="ws-primary-button" onClick={saveSelection} disabled={busy || regionRevision === null || !loadIds.length || !supportIds.length}>Save Mesh Regions</button>
                 <button type="button" className="ws-subtle-button" onClick={() => clearRegion('all')} disabled={busy}>Clear Selection</button>
               </div>
               {saved && <p className="ws-muted-note" role="status">Saved {saved.load_node_ids.length} load node(s) and {saved.support_node_ids.length} support node(s). Solver remains blocked pending engineering review.</p>}

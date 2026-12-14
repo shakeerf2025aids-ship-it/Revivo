@@ -20,6 +20,7 @@ import {
   getFeaStatusTone,
 } from '../../utils/reconstructionHelpers'
 import StatusBadge from '../common/StatusBadge'
+import FEABoundaryMappingReview from './FEABoundaryMappingReview'
 import FEAMeshRegionPicker from './FEAMeshRegionPicker'
 
 const EMPTY = {
@@ -63,6 +64,7 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
   const [capabilities, setCapabilities] = useState(null)
   const [mesherCaps, setMesherCaps] = useState(null)
   const [readiness, setReadiness] = useState(null)
+  const [regionSelection, setRegionSelection] = useState(null)
   const [surfaceAudit, setSurfaceAudit] = useState(null)
   const [tetMeshResult, setTetMeshResult] = useState(null)
   const [result, setResult] = useState(null)
@@ -88,6 +90,9 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
       setError(err.message || 'Unable to refresh FEA engineering readiness.')
     }
   }, [])
+  const handleRegionSelectionChange = useCallback((selection) => {
+    setRegionSelection(selection)
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -109,6 +114,7 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
   useEffect(() => {
     readinessRequestRef.current += 1
     setReadiness(null)
+    setRegionSelection(null)
     setSurfaceAudit(null)
     setTetMeshResult(null)
     setSolveResult(null)
@@ -236,7 +242,7 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
         Checks mesher, validated tetrahedral volume mesh, and solver prerequisites. Never infers properties from images or fabricates safety results.
       </p>
       <p className="ws-validation-error" role="note">
-        Solver execution is currently blocked. Load and support regions must be explicitly selected on the mesh and persisted before a run can be trusted.
+        Solver execution remains blocked until current mesh regions have explicit physical mappings and independent review, and the solver consumes those mappings.
       </p>
 
       <div className="ws-cad-status-list">
@@ -346,7 +352,17 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
           </div>
 
 
-          <FEAMeshRegionPicker reconstructionId={reconstruction?.reconstruction_id} readiness={readiness} onNotice={onNotice} />
+          <FEAMeshRegionPicker
+            reconstructionId={reconstruction?.reconstruction_id}
+            readiness={readiness}
+            onNotice={onNotice}
+            onSelectionChange={handleRegionSelectionChange}
+          />
+          <FEABoundaryMappingReview
+            reconstructionId={reconstruction?.reconstruction_id}
+            readiness={readiness}
+            regionSelection={regionSelection}
+          />
 
           {surfaceAudit && (
             <p className="ws-muted-note" style={{ marginTop: 6 }}>
@@ -430,7 +446,7 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
             <button
               className="ws-subtle-button"
               disabled
-              title="Solver execution is blocked until verified load and support mesh regions can be selected and persisted."
+              title="Solver remains blocked until reviewed physical mappings are supported by the solver input-deck implementation."
               type="button"
             >
               Run Linear Static Solver (Blocked)

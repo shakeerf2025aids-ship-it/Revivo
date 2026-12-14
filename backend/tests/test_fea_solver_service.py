@@ -14,9 +14,21 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.core.config import Settings, get_settings
 from app.main import app
-from app.schemas.fea import FEAAnalysisRequest, FEACapabilitiesResponse, SolverCapability
+from app.schemas.fea import (
+    FEABoundaryMappingApprovalRequest,
+    FEABoundaryMappingRequest,
+    FEAAnalysisRequest,
+    FEACapabilitiesResponse,
+    FEARegionSelectionRequest,
+    SolverCapability,
+)
+from app.services.fea_region_service import approve_boundary_mapping, save_boundary_mapping, save_region_selection
 from app.services.fea_solver_service import run_fea_solver
-from app.services.fea_tetrahedral_service import _sha256_file, generate_tetrahedral_mesh
+from app.services.fea_tetrahedral_service import (
+    _sha256_file,
+    generate_tetrahedral_mesh,
+    load_persisted_volume_mesh_report,
+)
 
 
 VALID_MSH2 = """$MeshFormat
@@ -131,6 +143,7 @@ class FEASolverServiceTests(unittest.TestCase):
         )
         with (
             patch("app.services.fea_solver_service.reconstruction_manager.get_job", return_value=self.job),
+            patch("app.services.fea_region_service.reconstruction_manager.resolve_cad_stl_file", return_value=self.stl_path),
             patch("app.services.fea_solver_service.reconstruction_manager._job_dir", return_value=self.job_dir),
             patch("app.services.fea_tetrahedral_service.reconstruction_manager._job_dir", return_value=self.job_dir),
             patch("app.services.fea_solver_service.get_fea_capabilities", return_value=missing_caps),
@@ -173,6 +186,7 @@ class FEASolverServiceTests(unittest.TestCase):
 
         with (
             patch("app.services.fea_solver_service.reconstruction_manager.get_job", return_value=self.job),
+            patch("app.services.fea_region_service.reconstruction_manager.resolve_cad_stl_file", return_value=self.stl_path),
             patch("app.services.fea_solver_service.reconstruction_manager._job_dir", return_value=self.job_dir),
             patch("app.services.fea_tetrahedral_service.reconstruction_manager._job_dir", return_value=self.job_dir),
             patch("app.services.fea_solver_service.get_fea_capabilities", return_value=ok_caps) as get_caps,
@@ -187,6 +201,83 @@ class FEASolverServiceTests(unittest.TestCase):
         self.assertFalse(res.manufacturing_ready)
         self.assertTrue(any("Explicit load and support regions" in b for b in res.blockers))
         get_caps.assert_not_called()
+        run_solver.assert_not_called()
+
+    def test_solver_stays_blocked_even_after_self_attested_mapping_approval(self):
+        self._prepare_validated_tet_mesh()
+        with (
+            patch("app.services.fea_region_service.reconstruction_manager.get_job", return_value=self.job),
+            patch("app.services.fea_region_service.reconstruction_manager.resolve_cad_stl_file", return_value=self.stl_path),
+            patch("app.services.fea_region_service.reconstruction_manager._job_dir", return_value=self.job_dir),
+        ):
+            report = load_persisted_volume_mesh_report(self.job_id, self.settings)
+            region = save_region_selection(
+                self.job_id,
+                FEARegionSelectionRequest(
+                    expected_revision=0,
+                    msh_sha256=report.msh_sha256,
+                    source_stl_sha256=report.source_stl_sha256,
+                    load_node_ids=[2],
+                    support_node_ids=[1],
+                ),
+                self.settings,
+            )
+            mapping = save_boundary_mapping(
+                self.job_id,
+                FEABoundaryMappingRequest(
+                    expected_region_revision=region.region_revision,
+                    expected_mapping_revision=0,
+                    msh_sha256=report.msh_sha256,
+                    source_stl_sha256=report.source_stl_sha256,
+                    load_mapping={
+                        "physical_interface_description": "Top plate loading interface",
+                        "load_type": "force",
+                        "direction": [0, -1, 0],
+                        "magnitude": 500,
+                        "units": "N",
+                    },
+                    support_mapping={
+                        "physical_interface_description": "Base mounting interface",
+                        "support_type": "fixed",
+                    },
+                    confirm_mapping_accuracy=True,
+                ),
+                self.settings,
+            )
+            approved = approve_boundary_mapping(
+                self.job_id,
+                FEABoundaryMappingApprovalRequest(
+                    expected_region_revision=region.region_revision,
+                    expected_mapping_revision=mapping.mapping_revision,
+                    confirm_independent_review=True,
+                    approval_note="Physical assumptions reviewed against source documentation.",
+                ),
+                self.settings,
+                actor_identity="test-reviewer",
+            )
+        self.assertEqual(approved.approver_identity, "test-reviewer")
+
+        with (
+            patch("app.services.fea_solver_service.reconstruction_manager.get_job", return_value=self.job),
+            patch("app.services.fea_region_service.reconstruction_manager.resolve_cad_stl_file", return_value=self.stl_path),
+            patch("app.services.fea_solver_service.reconstruction_manager._job_dir", return_value=self.job_dir),
+            patch("app.services.fea_tetrahedral_service.reconstruction_manager._job_dir", return_value=self.job_dir),
+            patch(
+                "app.services.fea_solver_service.get_fea_capabilities",
+                return_value=FEACapabilitiesResponse(
+                    freecad=SolverCapability(available=False, error="not installed"),
+                    calculix=SolverCapability(available=True, executable="/mock/ccx", version="Version 2.21"),
+                    analysis_supported=True,
+                    status="PARTIALLY_AVAILABLE",
+                ),
+            ),
+            patch("app.services.fea_solver_service.subprocess.run") as run_solver,
+        ):
+            result = run_fea_solver(self.job_id, confirmed_request(), self.settings)
+
+        self.assertEqual(result.status, "NOT_READY")
+        self.assertFalse(result.solver_run)
+        self.assertTrue(any("does not yet consume" in blocker for blocker in result.blockers))
         run_solver.assert_not_called()
 
     def test_solve_endpoint_respects_prerequisites(self):

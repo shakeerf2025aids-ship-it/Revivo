@@ -15,10 +15,46 @@ from app.services.fea_tetrahedral_service import (
     load_persisted_volume_mesh_report,
     validate_tetrahedral_mesh,
 )
-from app.services.reconstruction_manager import reconstruction_manager
+from app.services.fea_region_service import get_boundary_mapping, get_region_selection
+from app.services.reconstruction_manager import ReconstructionJobError, reconstruction_manager
 
 
 _SOLVE_BASENAME = "fea_solve"
+
+
+def _boundary_mapping_blockers(reconstruction_id: str, settings: Settings) -> list[str]:
+    blockers: list[str] = []
+    try:
+        selection = get_region_selection(reconstruction_id, settings)
+        if selection is None:
+            blockers.append("Explicit load and support regions must be selected and saved before solver execution.")
+            return blockers
+        if not selection.mesh_identity_current:
+            blockers.append("Saved load/support regions are stale relative to the current mesh.")
+            return blockers
+        mapping = get_boundary_mapping(reconstruction_id, settings)
+    except ReconstructionJobError as exc:
+        blockers.append(f"Current mesh-bound region data could not be verified: {exc.message}")
+        return blockers
+
+    if mapping is None:
+        blockers.append("Physical load and support interface mappings are required before solver execution.")
+    elif (
+        not mapping.mesh_identity_current
+        or mapping.region_revision != selection.region_revision
+        or mapping.msh_sha256 != selection.msh_sha256
+        or mapping.source_stl_sha256 != selection.source_stl_sha256
+    ):
+        blockers.append("Physical boundary mapping is stale relative to the current mesh-node region revision.")
+    elif mapping.review_status != "APPROVED":
+        blockers.append("Physical boundary mapping is pending explicit engineering review.")
+    elif mapping.approver_identity is None:
+        blockers.append("Mapping approval is self-attested; authenticated engineering approval is unavailable.")
+
+    blockers.append(
+        "CalculiX deck generation does not yet consume the reviewed region and boundary-mapping records; execution remains disabled."
+    )
+    return blockers
 
 
 def _clear_stale_solver_files(job_dir: Path) -> None:
@@ -62,13 +98,6 @@ def check_solver_prerequisites(
     if request.analysis_type != "linear_static":
         blockers.append(f"Unsupported FEA analysis type '{request.analysis_type}'.")
 
-    # Never infer physical boundary conditions from global mesh coordinates.
-    # The current API has no persisted, reviewable face/node-region mapping yet.
-    blockers.append(
-        "Explicit load and support regions have not been mapped to verified mesh node/face sets; "
-        "solver execution is disabled until that mapping is implemented and reviewed."
-    )
-
     tet_report = load_persisted_volume_mesh_report(reconstruction_id, settings)
     if tet_report is None:
         blockers.append("No verified tetrahedral mesh report exists for this reconstruction.")
@@ -79,6 +108,10 @@ def check_solver_prerequisites(
             f"Tetrahedral mesh must be VALIDATED before solving (current status: '{tet_report.status}')."
         )
         blockers.extend(tet_report.blockers)
+        return blockers, warnings, None
+
+    blockers.extend(_boundary_mapping_blockers(reconstruction_id, settings))
+    if blockers:
         return blockers, warnings, None
 
     mesh_dir = reconstruction_manager._job_dir(settings.models_storage_dir, reconstruction_id).resolve()
