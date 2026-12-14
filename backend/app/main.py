@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes.fea import router as fea_router
 from app.api.routes.health import router as health_router
 from app.api.routes.products import router as products_router
 from app.api.routes.reconstructions import router as reconstructions_router
@@ -21,6 +22,7 @@ app.add_middleware(
 app.include_router(health_router)
 app.include_router(products_router)
 app.include_router(reconstructions_router)
+app.include_router(fea_router)
 
 
 @app.get("/", response_model=RootResponse, tags=["system"])
