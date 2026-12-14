@@ -18,7 +18,7 @@ from app.schemas.reconstruction import (
     EngineeringValidationReport,
     ReconstructionResponse,
 )
-from app.services.geometry_validation_service import _segment_intersects_triangle, detect_self_intersections, validate_reconstruction_geometry
+from app.services.geometry_validation_service import _coplanar_triangles_overlap, _segment_intersects_triangle, detect_self_intersections, validate_reconstruction_geometry
 from app.services.report_service import generate_validation_pdf_bytes
 
 
@@ -433,6 +433,50 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         count, details = detect_self_intersections(mesh)
         self.assertEqual(count, 1)
         self.assertIn("Detected 1 non-adjacent self-intersecting triangle pair", details)
+
+    def test_coplanar_triangles_touching_only_along_shared_edge_are_not_area_overlap(self) -> None:
+        tri_a = np.asarray(
+            [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+            dtype=np.float64,
+        )
+        tri_b = np.asarray(
+            [[2.0, 0.0, 0.0], [2.0, 2.0, 0.0], [0.0, 2.0, 0.0]],
+            dtype=np.float64,
+        )
+        self.assertFalse(_coplanar_triangles_overlap(tri_a, tri_b))
+
+        # Shared mesh edges remain conservatively inconclusive at the full
+        # self-intersection screening layer rather than being called a hit.
+        mesh = trimesh.Trimesh(
+            vertices=np.vstack([tri_a, [2.0, 2.0, 0.0]]),
+            faces=np.asarray([[0, 1, 2], [1, 3, 2]], dtype=np.int64),
+            process=False,
+        )
+        count, details = detect_self_intersections(mesh)
+        self.assertEqual(count, 0)
+        self.assertIn("LIMITED_CHECK", details)
+
+    def test_coplanar_near_degenerate_positive_area_overlap_is_detected(self) -> None:
+        tri_a = np.asarray(
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1e-10, 0.0]],
+            dtype=np.float64,
+        )
+        tri_b = np.asarray(
+            [[0.5, -1e-11, 0.0], [1.5, -1e-11, 0.0], [0.5, 1e-10, 0.0]],
+            dtype=np.float64,
+        )
+        self.assertTrue(_coplanar_triangles_overlap(tri_a, tri_b))
+
+    def test_degenerate_triangle_is_not_classified_as_coplanar(self) -> None:
+        degenerate = np.asarray(
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+            dtype=np.float64,
+        )
+        regular = np.asarray(
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            dtype=np.float64,
+        )
+        self.assertIsNone(_coplanar_triangles_overlap(degenerate, regular))
 
     def test_segment_triangle_predicate_is_stable_across_coordinate_scales(self) -> None:
         # Segment pierces the interior of a triangle at every tested scale.
