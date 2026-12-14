@@ -309,6 +309,28 @@ export default function ReconstructionSection({
     }
   }
 
+  function getMountingHoleValidation() {
+    if (assumptions.profile_type !== 'l_bracket') return ''
+    const base = Number(assumptions.base_length_units)
+    const height = Number(assumptions.flange_height_units)
+    const width = Number(assumptions.width_units)
+    const thickness = Number(assumptions.thickness_units)
+    const diameter = Number(assumptions.mount_hole_diameter_units)
+    const offset = Number(assumptions.mount_hole_edge_offset_units)
+    if (![base, height, width, thickness, diameter, offset].every(Number.isFinite)) {
+      return 'Enter valid numeric dimensions for the bracket and mounting holes.'
+    }
+    if (diameter <= 0 || offset <= 0) return 'Hole diameter and edge offset must be greater than zero.'
+    if (base <= 2 * offset + diameter) {
+      return 'Base length must exceed two edge offsets plus the hole diameter.'
+    }
+    if (width <= diameter || height <= diameter) {
+      return 'Hole diameter must be smaller than both bracket width and flange height.'
+    }
+    if (height <= thickness) return 'Flange height must exceed bracket thickness.'
+    return ''
+  }
+
   function buildAssumptionsPayload() {
     const rawCal = String(assumptions.calibrated_base_length_mm ?? '').trim()
     return {
@@ -720,6 +742,11 @@ export default function ReconstructionSection({
                 value={assumptions.mount_hole_edge_offset_units}
               />
             </label>
+            {getMountingHoleValidation() && (
+              <p className="ws-validation-error" role="alert">
+                {getMountingHoleValidation()}
+              </p>
+            )}
             <label className="ws-field-row" htmlFor="recon-calibrated-mm">
               <span>Ref. Base Length (mm, opt.)</span>
               <input
@@ -899,7 +926,7 @@ export default function ReconstructionSection({
         {canUpdateAssumptions && (
           <button
             className="ws-subtle-button ws-recon-secondary-btn"
-            disabled={isSubmitting}
+            disabled={isSubmitting || Boolean(getMountingHoleValidation())}
             onClick={handleUpdateAssumptions}
             type="button"
           >
