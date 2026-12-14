@@ -48,6 +48,19 @@ class ParameterizedCadSourceTests(unittest.TestCase):
         self.assertIn("translate([8.4, thickness / 2, 1.5])", source)
         self.assertIn("translate([5, 3.67, thickness / 2])", source)
 
+    def test_rejects_upright_hole_with_insufficient_top_edge_clearance(self) -> None:
+        assumptions = SingleViewAssumptions(
+            profile_type="l_bracket",
+            base_length_units=10.0,
+            flange_height_units=2.0,
+            width_units=3.0,
+            thickness_units=0.5,
+            mount_hole_diameter_units=1.2,
+            mount_hole_edge_offset_units=1.0,
+        )
+        with self.assertRaisesRegex(ValueError, "edge clearance"):
+            build_parameterized_bracket_scad(assumptions)
+
     def test_rejects_mounting_holes_that_do_not_fit_base_length(self) -> None:
         assumptions = SingleViewAssumptions(profile_type="l_bracket", base_length_units=1.0, mount_hole_diameter_units=0.8, mount_hole_edge_offset_units=0.2)
         with self.assertRaisesRegex(ValueError, "Base length"):
