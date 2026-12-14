@@ -29,6 +29,7 @@ from app.services.reconstruction_manager import (
 _REPORT_FILENAME = "fea_volume_mesh_report.json"
 _MESH_FILENAME = "fea_volume_mesh.msh"
 _GEO_FILENAME = "fea_volume_mesh.geo"
+_NODE_IDS_FILENAME = "fea_volume_mesh_node_ids.json"
 
 
 @dataclass
@@ -71,7 +72,8 @@ def _read_msh2_tetrahedra(
     path: Path,
     *,
     max_bytes: int = 100 * 1024 * 1024,
-) -> tuple[np.ndarray, np.ndarray]:
+    include_node_ids: bool = False,
+) -> tuple[np.ndarray, np.ndarray] | tuple[np.ndarray, np.ndarray, list[int]]:
     if not path.is_file():
         raise ValueError("Gmsh output file does not exist.")
     size_bytes = path.stat().st_size
@@ -172,6 +174,8 @@ def _read_msh2_tetrahedra(
     index = {node_id: i for i, node_id in enumerate(ordered_ids)}
     points = np.asarray([nodes[node_id] for node_id in ordered_ids], dtype=float)
     cells = np.asarray([[index[node_id] for node_id in tet] for tet in tetrahedra], dtype=int)
+    if include_node_ids:
+        return points, cells, ordered_ids
     return points, cells
 
 
@@ -468,7 +472,7 @@ def _persist_volume_report(mesh_dir: Path, report: FEATetrahedralMeshResponse) -
 
 def _clear_stale_volume_artifacts(mesh_dir: Path) -> None:
     resolved_dir = mesh_dir.resolve()
-    for name in (_MESH_FILENAME, _REPORT_FILENAME):
+    for name in (_MESH_FILENAME, _REPORT_FILENAME, _NODE_IDS_FILENAME):
         candidate = (resolved_dir / name).resolve()
         if candidate.parent == resolved_dir:
             candidate.unlink(missing_ok=True)
@@ -625,9 +629,10 @@ def generate_tetrahedral_mesh(
         )
 
     try:
-        points, cells = _read_msh2_tetrahedra(
+        points, cells, original_node_ids = _read_msh2_tetrahedra(
             output_path,
             max_bytes=int(settings.max_fea_mesh_file_bytes),
+            include_node_ids=True,
         )
         validation = validate_tetrahedral_mesh(points, cells)
     except (OSError, ValueError, IndexError) as exc:
@@ -647,9 +652,17 @@ def generate_tetrahedral_mesh(
         _clear_stale_volume_artifacts(mesh_dir)
         mesh_sha = None
         mesh_file_name = None
+        node_ids_sha = None
+        node_ids_file_name = None
     else:
         mesh_sha = _sha256_file(output_path)
         mesh_file_name = output_path.name
+        node_ids_path = (mesh_dir / _NODE_IDS_FILENAME).resolve()
+        if node_ids_path.parent != mesh_dir:
+            raise ValueError("Mesh node identity path escaped reconstruction storage directory.")
+        node_ids_path.write_text(json.dumps({"format_version": 1, "msh_sha256": mesh_sha, "node_ids": original_node_ids}, separators=(",", ":")), encoding="utf-8")
+        node_ids_sha = _sha256_file(node_ids_path)
+        node_ids_file_name = node_ids_path.name
 
     combined_warnings = list(dict.fromkeys([*audit.warnings, *validation.warnings]))
     response = FEATetrahedralMeshResponse(
@@ -679,6 +692,8 @@ def generate_tetrahedral_mesh(
         quality_distribution=validation.quality_distribution,
         source_stl_sha256=stl_sha,
         msh_sha256=mesh_sha,
+        mesh_node_ids_file=node_ids_file_name,
+        mesh_node_ids_sha256=node_ids_sha,
         validation_passed=validation.validation_passed,
         model_units=job.cad_report.units,
         source_scale_calibrated=True,
@@ -697,12 +712,21 @@ def load_persisted_volume_mesh_report(
     mesh_dir = reconstruction_manager._job_dir(settings.models_storage_dir, reconstruction_id).resolve()
     report_path = (mesh_dir / _REPORT_FILENAME).resolve()
     msh_path = (mesh_dir / _MESH_FILENAME).resolve()
-    if report_path.parent != mesh_dir or not report_path.is_file() or not msh_path.is_file():
+    node_ids_path = (mesh_dir / _NODE_IDS_FILENAME).resolve()
+    if report_path.parent != mesh_dir or not report_path.is_file() or not msh_path.is_file() or not node_ids_path.is_file():
         return None
     try:
         report = FEATetrahedralMeshResponse.model_validate_json(report_path.read_text(encoding="utf-8"))
         # Verify MSH matches recorded SHA-256 so external or stale edits are caught.
-        if report.msh_sha256 and _sha256_file(msh_path) != report.msh_sha256:
+        if not report.msh_sha256 or _sha256_file(msh_path) != report.msh_sha256:
+            return None
+        if not report.mesh_node_ids_sha256 or _sha256_file(node_ids_path) != report.mesh_node_ids_sha256:
+            return None
+        node_identity = json.loads(node_ids_path.read_text(encoding="utf-8"))
+        if node_identity.get("format_version") != 1 or node_identity.get("msh_sha256") != report.msh_sha256:
+            return None
+        node_ids = node_identity.get("node_ids")
+        if not isinstance(node_ids, list) or len(node_ids) != report.node_count or any(not isinstance(value, int) or value <= 0 for value in node_ids) or len(set(node_ids)) != len(node_ids):
             return None
         return report
     except Exception:
