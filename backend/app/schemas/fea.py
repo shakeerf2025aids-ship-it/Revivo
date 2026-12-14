@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class FEAAnalysisRequest(BaseModel):
@@ -21,6 +21,13 @@ class FEAAnalysisRequest(BaseModel):
     load_description: str = Field(min_length=5, max_length=500)
     support_description: str = Field(min_length=5, max_length=500)
     analysis_type: Literal["linear_static"] = "linear_static"
+
+    @field_validator("material_name", "load_description", "support_description", mode="before")
+    @classmethod
+    def trim_required_text(cls, value):
+        if isinstance(value, str):
+            return value.strip()
+        return value
 
     @model_validator(mode="after")
     def require_nonzero_force(self):
