@@ -16,6 +16,7 @@ import {
   cleanupReconstructionIntermediates,
   createPlyTestFixture,
   createReconstruction,
+  downloadParameterizedCadSource,
   generateSurfaceMesh,
   getApiUrl,
   getReconstructionCapabilities,
@@ -135,6 +136,29 @@ export default function ReconstructionSection({
     }
   }
 
+  async function handleDownloadCadSource() {
+    if (!reconstruction?.reconstruction_id || reconstruction.status !== 'completed') return
+    setRequestError('')
+    setIsSubmitting(true)
+    try {
+      const blob = await downloadParameterizedCadSource(reconstruction.reconstruction_id)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `revivo_bracket_${reconstruction.reconstruction_id.slice(0, 8)}.scad`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      onNotice?.('Downloaded editable OpenSCAD concept source. Verify all dimensions and assumptions before engineering use.')
+    } catch (error) {
+      const message = error?.message || 'Unable to download OpenSCAD source.'
+      setRequestError(message)
+      onNotice?.(message)
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
   async function handleCleanupIntermediates() {
     if (!reconstruction?.reconstruction_id) return
     setRequestError('')
@@ -1480,6 +1504,19 @@ export default function ReconstructionSection({
           {(reconstruction.available_formats?.length > 0 ||
             reconstruction.intermediate_artifacts_retained) && (
             <div className="ws-export-row">
+              {reconstruction.status === 'completed' &&
+                reconstruction.mode === 'single_image_approx' &&
+                reconstruction.editable_assumptions?.profile_type === 'l_bracket' && (
+                  <button
+                    className="ws-subtle-button"
+                    disabled={isSubmitting}
+                    onClick={handleDownloadCadSource}
+                    type="button"
+                  >
+                    <Download aria-hidden="true" size={13} />
+                    Download OpenSCAD Concept
+                  </button>
+                )}
               {reconstruction.available_formats?.map((fmt) => (
                 <a
                   className="ws-subtle-button"
