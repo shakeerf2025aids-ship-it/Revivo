@@ -30,7 +30,7 @@ def _read_msh2_tetrahedra(path: Path) -> tuple[np.ndarray, np.ndarray]:
         raise ValueError("Gmsh MSH2 sections are out of order.")
 
     def declared_count(section_start: int, section_end: int, label: str) -> int:
-        if section_end != section_start + 2:
+        if section_end <= section_start + 1:
             raise ValueError(f"Malformed Gmsh {label} section header.")
         try:
             count = int(lines[section_start + 1])
