@@ -21,7 +21,8 @@ import {
   deriveFeaReadinessUiState,
   getFeaStatusTone,
 } from '../../utils/reconstructionHelpers'
-import StatusBadge from '../common/StatusBadge'\nimport FEAMeshRegionPicker from './FEAMeshRegionPicker'
+import StatusBadge from '../common/StatusBadge'
+import FEAMeshRegionPicker from './FEAMeshRegionPicker'
 
 const EMPTY = {
   material_name: '',
@@ -394,7 +395,9 @@ export default function FEAPreflightSection({ reconstruction = null, onNotice })
           </div>
 
 
-          <FEAMeshRegionPicker reconstructionId={reconstruction?.reconstruction_id} readiness={readiness} onNotice={onNotice} />\n\n          {surfaceAudit && (
+          <FEAMeshRegionPicker reconstructionId={reconstruction?.reconstruction_id} readiness={readiness} onNotice={onNotice} />
+
+          {surfaceAudit && (
             <p className="ws-muted-note" style={{ marginTop: 6 }}>
               Surface Audit: <strong>{surfaceAudit.status}</strong> ({surfaceAudit.face_count} faces, watertight: {surfaceAudit.watertight ? 'Yes' : 'No'})
             </p>
