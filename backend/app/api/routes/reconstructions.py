@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import Settings, get_settings
 from app.schemas.reconstruction import (
     GeometryMetadataResponse,
+    IntermediateCleanupResponse,
     ModelFormat,
     PlyFixtureKind,
     ReconstructionCapabilities,
@@ -213,6 +214,20 @@ async def update_reconstruction_assumptions(
             assumptions=assumptions,
             settings=settings,
         )
+    except ReconstructionJobError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+
+@router.delete("/{reconstruction_id}/intermediates", response_model=IntermediateCleanupResponse)
+def cleanup_reconstruction_intermediates(
+    reconstruction_id: str,
+    settings: Settings = Depends(get_settings),
+) -> IntermediateCleanupResponse:
+    try:
+        return reconstruction_manager.cleanup_intermediates(reconstruction_id, settings)
     except ReconstructionJobError as exc:
         raise HTTPException(
             status_code=exc.status_code,

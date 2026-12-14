@@ -1,7 +1,9 @@
+import os
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Literal
+from typing import Iterable, Literal, Sequence
 
 import numpy as np
 import trimesh
@@ -37,41 +39,118 @@ def is_open3d_available() -> bool:
         return False
 
 
-def is_colmap_available(settings: Settings | None = None) -> bool:
+@dataclass(frozen=True)
+class ColmapProbeResult:
+    configured_executable: str
+    resolved_path: str | None
+    operational: bool
+    version: str | None
+    error: str | None
+
+
+def resolve_colmap_executable(executable: str) -> str | None:
+    candidate = (executable or "colmap").strip() or "colmap"
+    cand_path = Path(candidate)
+    if cand_path.is_file():
+        return str(cand_path.resolve())
+    return shutil.which(candidate)
+
+
+def build_colmap_command(
+    executable: str,
+    args: Sequence[str],
+    *,
+    platform_name: str | None = None,
+) -> list[str]:
+    resolved = resolve_colmap_executable(executable) or executable
+    active_os = platform_name or os.name
+    if active_os == "nt" and Path(resolved).suffix.lower() in {".bat", ".cmd"}:
+        return ["cmd.exe", "/c", resolved, *args]
+    return [resolved, *args]
+
+
+def probe_colmap_executable(settings: Settings | None = None) -> ColmapProbeResult:
+    """
+    Verify both presence and execution of the configured COLMAP binary or launcher.
+
+    Never reports COLMAP as operational merely because a file path exists.
+    """
     active = settings or get_settings()
-    executable = (active.colmap_executable or "colmap").strip()
-    if Path(executable).is_file():
-        return True
-    return shutil.which(executable) is not None
+    configured = (active.colmap_executable or "colmap").strip() or "colmap"
+    resolved = resolve_colmap_executable(configured)
+    if resolved is None:
+        return ColmapProbeResult(
+            configured_executable=configured,
+            resolved_path=None,
+            operational=False,
+            version=None,
+            error=f"Configured COLMAP executable '{configured}' was not found.",
+        )
+
+    cmd = build_colmap_command(resolved, ["-h"])
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=min(15, max(5, int(active.colmap_timeout_seconds))),
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return ColmapProbeResult(
+            configured_executable=configured,
+            resolved_path=resolved,
+            operational=False,
+            version=None,
+            error="COLMAP verification probe timed out.",
+        )
+    except OSError as exc:
+        return ColmapProbeResult(
+            configured_executable=configured,
+            resolved_path=resolved,
+            operational=False,
+            version=None,
+            error=f"COLMAP launcher failed to start: {exc}",
+        )
+
+    combined = (proc.stdout or proc.stderr or "").strip()
+    first_line = combined.splitlines()[0].strip()[:120] if combined else ""
+    if proc.returncode != 0:
+        detail = first_line or f"exit code {proc.returncode}"
+        return ColmapProbeResult(
+            configured_executable=configured,
+            resolved_path=resolved,
+            operational=False,
+            version=None,
+            error=f"COLMAP probe exited with code {proc.returncode}: {detail}",
+        )
+
+    return ColmapProbeResult(
+        configured_executable=configured,
+        resolved_path=resolved,
+        operational=True,
+        version=first_line or "COLMAP CLI operational",
+        error=None,
+    )
+
+
+def is_colmap_available(settings: Settings | None = None) -> bool:
+    return probe_colmap_executable(settings).operational
 
 
 def get_colmap_version(settings: Settings | None = None) -> str | None:
-    if not is_colmap_available(settings):
-        return None
-    active = settings or get_settings()
-    executable = (active.colmap_executable or "colmap").strip()
-    try:
-        proc = subprocess.run(
-            [executable, "-h"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-        combined = (proc.stdout or proc.stderr or "").strip()
-        first_line = combined.splitlines()[0].strip() if combined else ""
-        return first_line[:120] if first_line else "COLMAP available"
-    except Exception:
-        return None
+    return probe_colmap_executable(settings).version
 
 
 def get_geometry_capabilities(settings: Settings | None = None) -> ReconstructionCapabilities:
-    colmap_ok = is_colmap_available(settings)
+    probe = probe_colmap_executable(settings)
     return ReconstructionCapabilities(
         trimesh_available=True,
         open3d_available=is_open3d_available(),
-        colmap_available=colmap_ok,
-        colmap_version=get_colmap_version(settings) if colmap_ok else None,
+        colmap_available=probe.operational,
+        colmap_executable_configured=probe.configured_executable,
+        colmap_version=probe.version if probe.operational else None,
+        colmap_error=probe.error,
         supported_export_formats=["glb", "stl", "ply"],
     )
 

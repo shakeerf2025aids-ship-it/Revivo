@@ -8,6 +8,7 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.schemas.reconstruction import (
     GeometryMetadataResponse,
+    IntermediateCleanupResponse,
     ModelFormat,
     ReconstructionMode,
     ReconstructionResponse,
@@ -15,6 +16,7 @@ from app.schemas.reconstruction import (
     SourceImageReference,
 )
 from app.services.mesh_service import get_geometry_capabilities
+from app.services.multiview_service import cleanup_multiview_intermediates
 
 
 logger = get_logger(__name__)
@@ -91,6 +93,7 @@ class ReconstructionManager:
             reconstruction_id=reconstruction_id,
             mode=mode,
             status="queued",
+            source_image_count=len(source_images),
             reconstruction_method=method,
             source_images=source_images,
             editable_assumptions=assumptions if mode == "single_image_approx" else None,
@@ -284,6 +287,22 @@ class ReconstructionManager:
             source_images=job.source_images,
             settings=settings,
             assumptions=assumptions,
+        )
+
+    def cleanup_intermediates(
+        self,
+        reconstruction_id: str,
+        settings: Settings,
+    ) -> IntermediateCleanupResponse:
+        job = self.get_job(reconstruction_id, settings)
+        output_dir = self._job_dir(settings.models_storage_dir, reconstruction_id)
+        removed = cleanup_multiview_intermediates(output_dir)
+        updated = job.model_copy(update={"intermediate_artifacts_retained": False})
+        self._save_job(settings, updated)
+        return IntermediateCleanupResponse(
+            reconstruction_id=reconstruction_id,
+            intermediate_artifacts_retained=False,
+            removed_paths=removed,
         )
 
 

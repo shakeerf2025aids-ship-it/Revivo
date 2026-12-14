@@ -83,8 +83,16 @@ class ReconstructionCapabilities(BaseModel):
     trimesh_available: bool
     open3d_available: bool
     colmap_available: bool
+    colmap_executable_configured: str | None = None
     colmap_version: str | None = None
+    colmap_error: str | None = None
     supported_export_formats: list[ModelFormat] = Field(default_factory=list)
+
+
+class IntermediateCleanupResponse(BaseModel):
+    reconstruction_id: str
+    intermediate_artifacts_retained: bool
+    removed_paths: list[str] = Field(default_factory=list)
 
 
 class ReconstructionResponse(BaseModel):
@@ -97,6 +105,8 @@ class ReconstructionResponse(BaseModel):
     vertex_count: int | None = Field(default=None, ge=0)
     face_count: int | None = Field(default=None, ge=0)
     point_count: int | None = Field(default=None, ge=0)
+    source_image_count: int | None = Field(default=None, ge=0)
+    registered_image_count: int | None = Field(default=None, ge=0)
     bounding_box: BoundingBox3D | None = None
     model_units: ModelUnits = "arbitrary_model_units"
     scale_calibration_status: ScaleCalibrationStatus = "uncalibrated"
@@ -107,6 +117,8 @@ class ReconstructionResponse(BaseModel):
     source_images: list[SourceImageReference] = Field(default_factory=list)
     known_limitations: list[str] = Field(default_factory=list)
     processing_errors: list[str] = Field(default_factory=list)
+    colmap_diagnostics: list[str] = Field(default_factory=list)
+    intermediate_artifacts_retained: bool = False
     editable_assumptions: SingleViewAssumptions | None = None
     capabilities: ReconstructionCapabilities | None = None
     is_synthetic_test_fixture: bool = False

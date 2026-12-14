@@ -1,9 +1,11 @@
 import io
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
@@ -21,14 +23,17 @@ from app.schemas.reconstruction import (
 )
 from app.services.mesh_service import (
     GeometryProcessingError,
+    build_colmap_command,
     cleanup_mesh,
     compute_bounding_box,
     export_mesh,
     load_mesh,
     load_point_cloud,
+    probe_colmap_executable,
 )
 from app.services.multiview_service import (
     MultiViewReconstructionError,
+    parse_registered_image_count,
     run_multiview_reconstruction,
 )
 
@@ -310,6 +315,162 @@ class GeometryAndReconstructionTests(unittest.TestCase):
         self.assertEqual(result.geometry_metadata.point_count, 15)
         self.assertEqual(result.geometry_metadata.model_units, "arbitrary_model_units")
         self.assertFalse(result.geometry_metadata.scale_calibrated)
+        self.assertEqual(result.source_image_count, 2)
+        self.assertIsNone(result.registered_image_count)
+
+    def test_windows_colmap_launcher_and_operational_probe(self) -> None:
+        fake_bat = Path(self.temp_root.name) / "COLMAP.bat"
+        fake_bat.write_text("@echo off\necho fake", encoding="utf-8")
+        fake_exe = Path(self.temp_root.name) / "colmap.exe"
+        fake_exe.write_bytes(b"not-a-real-binary")
+
+        bat_cmd = build_colmap_command(str(fake_bat), ["-h"], platform_name="nt")
+        self.assertEqual(bat_cmd[:2], ["cmd.exe", "/c"])
+        self.assertEqual(bat_cmd[2:], [str(fake_bat.resolve()), "-h"])
+
+        exe_cmd = build_colmap_command(str(fake_exe), ["mapper"], platform_name="nt")
+        self.assertEqual(exe_cmd, [str(fake_exe.resolve()), "mapper"])
+
+        bat_settings = self.test_settings.model_copy(update={"colmap_executable": str(fake_bat)})
+
+        # File exists, but execution fails -> MUST NOT be marked operational
+        with patch("app.services.mesh_service.subprocess.run", side_effect=OSError("Blocked by policy")):
+            probe = probe_colmap_executable(bat_settings)
+            self.assertFalse(probe.operational)
+            self.assertIn("failed to start", probe.error or "")
+
+        # Non-zero exit code -> not operational
+        with patch(
+            "app.services.mesh_service.subprocess.run",
+            return_value=subprocess.CompletedProcess(args=bat_cmd, returncode=1, stdout="", stderr="Missing CUDA"),
+        ):
+            probe = probe_colmap_executable(bat_settings)
+            self.assertFalse(probe.operational)
+            self.assertIn("exited with code 1", probe.error or "")
+
+        # Zero exit code -> operational with version
+        with patch(
+            "app.services.mesh_service.subprocess.run",
+            return_value=subprocess.CompletedProcess(args=bat_cmd, returncode=0, stdout="COLMAP 3.11\nUsage", stderr=""),
+        ):
+            probe = probe_colmap_executable(bat_settings)
+            self.assertTrue(probe.operational)
+            self.assertEqual(probe.version, "COLMAP 3.11")
+
+    def test_multiview_colmap_errors_timeout_and_zero_registered_images(self) -> None:
+        img_dir = Path(self.temp_root.name) / "mv_err_imgs"
+        out_dir = Path(self.temp_root.name) / "mv_err_out"
+        img_dir.mkdir()
+        out_dir.mkdir()
+        (img_dir / "view_001.png").write_bytes(make_bracket_png())
+        (img_dir / "view_002.png").write_bytes(make_bracket_png())
+
+        # Launcher OSError
+        def failing_launcher(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+            raise OSError("Windows launcher error")
+
+        with self.assertRaises(MultiViewReconstructionError) as os_ctx:
+            run_multiview_reconstruction("0123456789abcdef", img_dir, out_dir, self.test_settings, failing_launcher, True)
+        self.assertEqual(os_ctx.exception.code, "colmap_feature_extraction_launcher_error")
+
+        # Non-zero exit code during matching (e.g. matching failure)
+        def failing_matcher(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+            if cmd[1] == "exhaustive_matcher":
+                return subprocess.CompletedProcess(args=cmd, returncode=2, stdout="", stderr="No matching image pairs")
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="ok", stderr="")
+
+        with self.assertRaises(MultiViewReconstructionError) as match_ctx:
+            run_multiview_reconstruction("0123456789abcdef", img_dir, out_dir, self.test_settings, failing_matcher, True)
+        self.assertEqual(match_ctx.exception.code, "colmap_feature_matching_failed")
+        self.assertIn("No matching image pairs", match_ctx.exception.message)
+
+        # TimeoutExpired
+        def timing_out_mapper(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+            if cmd[1] == "mapper":
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=300)
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="ok", stderr="")
+
+        with self.assertRaises(MultiViewReconstructionError) as to_ctx:
+            run_multiview_reconstruction("0123456789abcdef", img_dir, out_dir, self.test_settings, timing_out_mapper, True)
+        self.assertEqual(to_ctx.exception.code, "colmap_sparse_mapping_timeout")
+
+        # Zero registered images reported in sparse/0/images.txt
+        def zero_registered_runner(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+            if cmd[1] == "mapper":
+                sparse_zero = cwd / "sparse" / "0"
+                sparse_zero.mkdir(parents=True, exist_ok=True)
+                (sparse_zero / "images.txt").write_text("# Number of images: 0, mean observations per image: 0\n", encoding="utf-8")
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+        with self.assertRaises(MultiViewReconstructionError) as zero_ctx:
+            run_multiview_reconstruction("0123456789abcdef", img_dir, out_dir, self.test_settings, zero_registered_runner, True)
+        self.assertEqual(zero_ctx.exception.code, "colmap_zero_registered_images")
+        self.assertEqual(zero_ctx.exception.registered_image_count, 0)
+
+        # Binary images.bin parsing check
+        bin_dir = Path(self.temp_root.name) / "bin_parse"
+        bin_dir.mkdir()
+        (bin_dir / "images.bin").write_bytes(struct.pack("<Q", 4) + b"\x00" * 16)
+        self.assertEqual(parse_registered_image_count(bin_dir), 4)
+
+    def test_multiview_api_with_registered_counts_and_intermediate_cleanup(self) -> None:
+        fake_bat = Path(self.temp_root.name) / "COLMAP.bat"
+        fake_bat.write_text("@echo off\n", encoding="utf-8")
+        bat_settings = self.test_settings.model_copy(update={"colmap_executable": str(fake_bat)})
+        app.dependency_overrides[get_settings] = lambda: bat_settings
+
+        def fake_subprocess_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+            subcmd = cmd[3] if cmd[:2] == ["cmd.exe", "/c"] else cmd[1]
+            if subcmd == "-h":
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="COLMAP 3.11\n", stderr="")
+            if subcmd == "mapper":
+                cwd = Path(kwargs["cwd"])
+                sparse_zero = cwd / "sparse" / "0"
+                sparse_zero.mkdir(parents=True, exist_ok=True)
+                (sparse_zero / "images.bin").write_bytes(struct.pack("<Q", 3) + b"\x00" * 8)
+            elif subcmd == "model_converter":
+                out_idx = cmd.index("--output_path") + 1
+                ply_target = Path(cmd[out_idx])
+                pts = [[float(i), float(i % 4), 0.25] for i in range(24)]
+                ply_bytes = trimesh.PointCloud(pts).export(file_type="ply")
+                ply_target.write_bytes(ply_bytes if isinstance(ply_bytes, bytes) else ply_bytes.encode("utf-8"))
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="ok", stderr="")
+
+        with (
+            patch("app.services.mesh_service.subprocess.run", side_effect=fake_subprocess_run),
+            patch("app.services.multiview_service.subprocess.run", side_effect=fake_subprocess_run),
+        ):
+            res = self.client.post(
+                "/api/reconstructions",
+                data={"mode": "multi_view_photogrammetry"},
+                files=[
+                    ("images", ("a.png", make_bracket_png(), "image/png")),
+                    ("images", ("b.png", make_bracket_png(220, 160), "image/png")),
+                    ("images", ("c.png", make_bracket_png(200, 150), "image/png")),
+                ],
+            )
+            self.assertEqual(res.status_code, 202, res.text)
+            created = ReconstructionResponse.model_validate(res.json())
+
+            status_res = self.client.get(f"/api/reconstructions/{created.reconstruction_id}")
+            self.assertEqual(status_res.status_code, 200)
+            job = ReconstructionResponse.model_validate(status_res.json())
+            self.assertEqual(job.status, "completed")
+            self.assertEqual(job.source_image_count, 3)
+            self.assertEqual(job.registered_image_count, 3)
+            self.assertTrue(job.intermediate_artifacts_retained)
+            self.assertEqual(job.model_units, "arbitrary_model_units")
+            self.assertEqual(job.scale_calibration_status, "uncalibrated")
+
+            # Cleanup intermediates endpoint removes colmap_work while keeping final PLY intact
+            clean_res = self.client.delete(f"/api/reconstructions/{created.reconstruction_id}/intermediates")
+            self.assertEqual(clean_res.status_code, 200)
+            self.assertEqual(clean_res.json()["removed_paths"], ["colmap_work"])
+            self.assertFalse(clean_res.json()["intermediate_artifacts_retained"])
+
+            model_res = self.client.get(f"/api/reconstructions/{created.reconstruction_id}/model?format=ply")
+            self.assertEqual(model_res.status_code, 200)
+            self.assertGreater(len(model_res.content), 50)
 
     def test_synthetic_ply_fixtures_api_for_point_cloud_and_mesh(self) -> None:
         for kind, expect_faces in [("point_cloud", False), ("mesh", True)]:

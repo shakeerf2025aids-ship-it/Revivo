@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     uploads_storage_dir: Path = BACKEND_ROOT / "storage" / "uploads"
     models_storage_dir: Path = BACKEND_ROOT / "storage" / "models"
     colmap_executable: str = "colmap"
+    colmap_timeout_seconds: int = 300
+    preserve_multiview_intermediates: bool = True
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE_PATH,

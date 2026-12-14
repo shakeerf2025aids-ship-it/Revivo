@@ -59,6 +59,7 @@ class ReconstructionAgent:
                 vertex_count=result.geometry_metadata.vertex_count,
                 face_count=result.geometry_metadata.face_count,
                 point_count=result.geometry_metadata.point_count,
+                source_image_count=len(source_images),
                 bounding_box=result.geometry_metadata.bounding_box,
                 model_units=result.geometry_metadata.model_units,
                 scale_calibration_status=result.geometry_metadata.scale_calibration_status,
@@ -81,17 +82,36 @@ class ReconstructionAgent:
                 output_dir=output_dir,
                 settings=settings,
             )
-        except (MultiViewReconstructionError, GeometryProcessingError) as exc:
+        except MultiViewReconstructionError as exc:
             return ReconstructionResponse(
                 reconstruction_id=reconstruction_id,
                 mode=mode,
                 status="failed",
+                source_image_count=len(source_images),
+                registered_image_count=exc.registered_image_count,
                 reconstruction_method="COLMAP sparse Structure-from-Motion (SfM) photogrammetry",
                 source_images=source_images,
                 known_limitations=[
-                    "Multi-view photogrammetry requires COLMAP installed on the backend host and overlapping textured views."
+                    "Multi-view photogrammetry requires COLMAP installed and operational on the backend host and overlapping textured views."
                 ],
                 processing_errors=[exc.message],
+                colmap_diagnostics=exc.diagnostics,
+                intermediate_artifacts_retained=(output_dir.resolve() / "colmap_work").exists(),
+                capabilities=capabilities,
+            )
+        except GeometryProcessingError as exc:
+            return ReconstructionResponse(
+                reconstruction_id=reconstruction_id,
+                mode=mode,
+                status="failed",
+                source_image_count=len(source_images),
+                reconstruction_method="COLMAP sparse Structure-from-Motion (SfM) photogrammetry",
+                source_images=source_images,
+                known_limitations=[
+                    "Multi-view photogrammetry requires COLMAP installed and operational on the backend host and overlapping textured views."
+                ],
+                processing_errors=[exc.message],
+                intermediate_artifacts_retained=(output_dir.resolve() / "colmap_work").exists(),
                 capabilities=capabilities,
             )
 
@@ -105,6 +125,8 @@ class ReconstructionAgent:
             vertex_count=mv_result.geometry_metadata.vertex_count,
             face_count=mv_result.geometry_metadata.face_count,
             point_count=mv_result.geometry_metadata.point_count,
+            source_image_count=mv_result.source_image_count,
+            registered_image_count=mv_result.registered_image_count,
             bounding_box=mv_result.geometry_metadata.bounding_box,
             model_units=mv_result.geometry_metadata.model_units,
             scale_calibration_status=mv_result.geometry_metadata.scale_calibration_status,
@@ -115,5 +137,7 @@ class ReconstructionAgent:
             source_images=source_images,
             known_limitations=mv_result.known_limitations,
             processing_errors=[],
+            colmap_diagnostics=mv_result.colmap_diagnostics,
+            intermediate_artifacts_retained=mv_result.intermediate_artifacts_retained,
             capabilities=capabilities,
         )
