@@ -322,3 +322,19 @@ test('FEA mesh picker supports selecting a nearest original node by clicking the
   assert.match(picker, /event\.point\.x - point\[0\]/)
   assert.match(picker, /onNodeClick\(preview\.node_ids\[nearest\.index\]\)/)
 })
+
+
+test('FEA mesh picker exposes a pre-save region review with separate IDs and clear actions', () => {
+  const picker = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/FEAMeshRegionPicker.jsx'),
+    'utf8',
+  )
+  assert.match(picker, /Selection review/)
+  assert.match(picker, /Load region: \{loadIds\.length\}/)
+  assert.match(picker, /Support region: \{supportIds\.length\}/)
+  assert.match(picker, /Load IDs:/)
+  assert.match(picker, /Support IDs:/)
+  assert.match(picker, /Clear load/)
+  assert.match(picker, /Clear support/)
+  assert.match(picker, /do not establish physically correct boundary conditions/)
+})
