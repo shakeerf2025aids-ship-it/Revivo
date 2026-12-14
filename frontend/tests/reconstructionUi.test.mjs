@@ -274,3 +274,16 @@ test('FEA preflight workspace collects explicit material and load inputs without
   assert.match(api, /\/api\/fea\/capabilities/)
   assert.match(api, /\/api\/fea\/preflight/)
 })
+
+
+test('FEA mesh picker renders only exterior tetrahedral faces and preserves selectable original node IDs', () => {
+  const picker = readFileSync(
+    path.join(frontendRoot, 'src/components/workspace/FEAMeshRegionPicker.jsx'),
+    'utf8',
+  )
+  assert.match(picker, /faceCounts\.set\(key, \(faceCounts\.get\(key\) \|\| 0\) \+ 1\)/)
+  assert.match(picker, /filter\(\(\[, count\]\) => count === 1\)/)
+  assert.match(picker, /surfaceGeometry/)
+  assert.match(picker, /preview\.node_ids\[event\.index\]/)
+  assert.match(picker, /mesh node points only, not physical faces/i)
+})
