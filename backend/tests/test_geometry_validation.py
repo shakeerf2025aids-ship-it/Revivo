@@ -310,5 +310,41 @@ class EngineeringGeometryValidationTests(unittest.TestCase):
         self.assertIn("exceeds 4000-face CPU limit", details)
 
 
+    def test_coplanar_overlap_is_reported_as_inconclusive(self) -> None:
+        mesh = trimesh.Trimesh(
+            vertices=np.asarray(
+                [
+                    [0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0],
+                    [0.5, 0.5, 0.0], [2.5, 0.5, 0.0], [0.5, 2.5, 0.0],
+                ],
+                dtype=np.float64,
+            ),
+            faces=np.asarray([[0, 1, 2], [3, 4, 5]], dtype=np.int64),
+            process=False,
+        )
+        count, details = detect_self_intersections(mesh)
+        self.assertEqual(count, 0)
+        self.assertIn("LIMITED_CHECK", details)
+        self.assertIn("Coplanar overlaps are not tested", details)
+        self.assertIn("inconclusive", details)
+
+    def test_separated_triangle_bounds_are_a_clean_negative(self) -> None:
+        mesh = trimesh.Trimesh(
+            vertices=np.asarray(
+                [
+                    [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0],
+                    [3.0, 0.0, 0.0], [4.0, 0.0, 0.0], [3.0, 1.0, 0.0],
+                ],
+                dtype=np.float64,
+            ),
+            faces=np.asarray([[0, 1, 2], [3, 4, 5]], dtype=np.int64),
+            process=False,
+        )
+        count, details = detect_self_intersections(mesh)
+        self.assertEqual(count, 0)
+        self.assertNotIn("LIMITED_CHECK", details)
+        self.assertIn("no overlapping AABB pairs", details)
+
+
 if __name__ == "__main__":
     unittest.main()
